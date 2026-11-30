@@ -45,3 +45,7 @@ The Robinhood brokerage integration is **read-only, permanently, enforced at the
 ## Signal Convergence
 
 Research tool that cross-references government contract awards, SEC insider transactions, and congressional trade disclosures — see [`src/features/signal-convergence/README.md`](./src/features/signal-convergence/README.md) for architecture, providers, environment variables, and known Phase 1 limitations. Not investment advice — see the in-app Methodology tab.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party files, including the Prisma agent skills in `.agents/`, `.claude/` and `.windsurf/`, keep their own terms.
