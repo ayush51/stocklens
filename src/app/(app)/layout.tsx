@@ -8,6 +8,7 @@ import { WorkspaceProvider } from "@/shared/hooks/use-workspace";
 import { CompanySearchBox } from "@/features/companies/components/company-search-box";
 import { ChatWidget } from "@/features/assistant/components/chat-widget";
 import { DisclaimerFooter } from "@/shared/components/disclaimer-footer";
+import { AutoRefresh } from "@/shared/components/app-shell/auto-refresh";
 import { AppNav } from "@/shared/components/app-shell/app-nav";
 import { BrandLogo } from "@/shared/components/app-shell/brand-logo";
 import { MobileNav } from "@/shared/components/app-shell/mobile-nav";
@@ -27,6 +28,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <WorkspaceProvider value={{ workspaceId, workspaceName, userEmail: user.email ?? "" }}>
       <NavigationProgress />
+      <AutoRefresh />
       <div className="flex min-h-screen">
         <aside className="border-border hidden w-56 shrink-0 border-r px-4 py-6 sm:block">
           <div className="mb-6">
