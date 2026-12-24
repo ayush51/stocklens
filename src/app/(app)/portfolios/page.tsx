@@ -8,6 +8,9 @@ import { PortfolioSummaryCard } from "@/features/portfolios/components/portfolio
 import { TimeRangeSelector } from "@/features/portfolios/components/time-range-selector";
 import { RealizedChart } from "@/features/portfolios/components/realized-chart";
 import { parseTimeRange, timeRangeLabel } from "@/features/portfolios/lib/time-range";
+import { TopMovers } from "@/features/portfolios/components/top-movers";
+import { SectorAllocationChart } from "@/features/portfolios/components/sector-allocation-chart";
+import { groupBySector, toSectorSlices } from "@/features/portfolios/lib/sectors";
 import { AllocationChart } from "@/features/portfolios/components/allocation-chart";
 import { CreatePortfolioDialog } from "@/features/portfolios/components/create-portfolio-dialog";
 import { AddTransactionDialog } from "@/features/portfolios/components/add-transaction-dialog";
@@ -95,8 +98,14 @@ export default async function PortfoliosPage({
                   portfolio={portfolio}
                   rangeLabel={range === "all" ? undefined : timeRangeLabel(range)}
                 />
+                <TopMovers holdings={[...portfolio.stocks, ...portfolio.etfs]} />
                 <RealizedChart series={portfolio.realizedSeries} periodLabel={periodLabel} />
-                <AllocationChart holdings={[...portfolio.stocks, ...portfolio.etfs]} />
+                <div className="grid gap-6 lg:grid-cols-2">
+                  <AllocationChart holdings={[...portfolio.stocks, ...portfolio.etfs]} />
+                  <SectorAllocationChart
+                    slices={toSectorSlices(groupBySector([...portfolio.stocks, ...portfolio.etfs]))}
+                  />
+                </div>
 
                 {portfolio.stocks.length > 0 ? (
                   <Card>

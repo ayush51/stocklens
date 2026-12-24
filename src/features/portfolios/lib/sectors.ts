@@ -134,3 +134,8 @@ export function groupBySector(
 
   return all.sort((a, b) => b.value - a.value || a.sector.localeCompare(b.sector));
 }
+
+/** Pie-chart slices from sector groups — only sectors that currently hold value. */
+export function toSectorSlices(groups: SectorGroup[]): { sector: string; pct: number; value: number }[] {
+  return groups.filter((g) => g.value > 0).map((g) => ({ sector: g.sector, pct: g.pct, value: g.value }));
+}

@@ -10,7 +10,7 @@ import { RealizedChart } from "@/features/portfolios/components/realized-chart";
 import { CashCard } from "@/features/portfolios/components/cash-card";
 import { SectorAllocationChart } from "@/features/portfolios/components/sector-allocation-chart";
 import { EtfTargetCard } from "@/features/portfolios/components/etf-target-card";
-import { groupBySector } from "@/features/portfolios/lib/sectors";
+import { groupBySector, toSectorSlices } from "@/features/portfolios/lib/sectors";
 import { planEtfTarget } from "@/features/portfolios/lib/etf-target";
 import { TimeRangeSelector } from "@/features/portfolios/components/time-range-selector";
 import { parseTimeRange, timeRangeLabel } from "@/features/portfolios/lib/time-range";
@@ -62,9 +62,7 @@ export default async function DashboardPage({
   }
 
   const sectorGroups = groupBySector(summary.holdings, summary.closedPositions);
-  const sectorSlices = sectorGroups
-    .filter((g) => g.value > 0)
-    .map((g) => ({ sector: g.sector, pct: g.pct, value: g.value }));
+  const sectorSlices = toSectorSlices(sectorGroups);
   const etfValue = sectorGroups.find((g) => g.sector === "ETFs")?.value ?? 0;
   const holdingsValue = sectorGroups.reduce((sum, g) => sum + g.value, 0);
   const etfPlan = planEtfTarget(
