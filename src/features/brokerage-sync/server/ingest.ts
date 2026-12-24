@@ -7,6 +7,16 @@ export interface McpPositionSnapshot {
   averageCost: string | number;
 }
 
+/**
+ * Realized gain/loss per ticker, summed from Robinhood's per-trade P&L
+ * (get_pnl_trade_history). Keyed by upper-case ticker. Robinhood's own
+ * figure — not tax-adjusted, so a wash-sale disallowance isn't reflected.
+ */
+export type RealizedGainLossByTicker = Record<string, string | number>;
+
+/** BrokerageConnection.scopes entry marking that a sync wrote real realized P&L — read by portfolios/server/queries.ts. */
+const REALIZED_PNL_SCOPE = "read:realized-pnl";
+
 export interface McpSyncResult {
   portfolioId: string;
   synced: { ticker: string; companyId: string }[];
@@ -33,10 +43,16 @@ export interface McpSyncResult {
  * A snapshot fully replaces the previous one: positions missing from the
  * new snapshot (fully sold since the last sync) are zeroed out rather than
  * deleted, so a linked Thesis on a since-closed Holding survives.
+ *
+ * When realizedGainLossByTicker is passed it's authoritative for the whole
+ * portfolio: every holding's realizedGainLoss is set to its entry (0 if
+ * none), and fully sold tickers that only appear in it get a zero-quantity
+ * holding so their realized P&L still shows up.
  */
 export async function syncPortfolioFromMcpSnapshot(
   workspaceId: string,
   positions: McpPositionSnapshot[],
+  realizedGainLossByTicker?: RealizedGainLossByTicker,
 ): Promise<McpSyncResult> {
   const portfolio = await getOrCreateRobinhoodPortfolio(workspaceId);
 
@@ -79,19 +95,69 @@ export async function syncPortfolioFromMcpSnapshot(
     closed.push({ ticker: holding.company.ticker, companyId: holding.companyId });
   }
 
+  if (realizedGainLossByTicker) {
+    await applyRealizedGainLoss(portfolio.id, realizedGainLossByTicker, skipped);
+  }
+
+  const scopes = realizedGainLossByTicker ? ["read:positions", REALIZED_PNL_SCOPE] : ["read:positions"];
   await prismaService.brokerageConnection.upsert({
     where: { portfolioId: portfolio.id },
-    update: { status: "CONNECTED", lastSyncedAt: new Date() },
+    // Only ever widen the scopes — a sync without realized data must not
+    // un-mark data an earlier sync already wrote.
+    update: {
+      status: "CONNECTED",
+      lastSyncedAt: new Date(),
+      ...(realizedGainLossByTicker ? { scopes } : {}),
+    },
     create: {
       portfolioId: portfolio.id,
       provider: "ROBINHOOD",
       status: "CONNECTED",
-      scopes: ["read:positions"],
+      scopes,
       lastSyncedAt: new Date(),
     },
   });
 
   return { portfolioId: portfolio.id, synced, skipped, closed };
+}
+
+async function applyRealizedGainLoss(
+  portfolioId: string,
+  realizedByTicker: RealizedGainLossByTicker,
+  skipped: McpSyncResult["skipped"],
+) {
+  const realized = new Map(Object.entries(realizedByTicker).map(([t, v]) => [t.trim().toUpperCase(), v]));
+
+  // Fully sold tickers with no Holding row yet — create them closed (qty 0).
+  const existing = await prismaService.holding.findMany({
+    where: { portfolioId },
+    select: { company: { select: { ticker: true } } },
+  });
+  const existingTickers = new Set(existing.map((h) => h.company.ticker));
+  for (const [ticker, value] of realized) {
+    if (existingTickers.has(ticker) || Number(value) === 0) continue;
+    const company = await resolveHeldCompany(ticker);
+    if (!company) {
+      skipped.push({ ticker, reason: "realized P&L ticker could not be resolved" });
+      continue;
+    }
+    await prismaService.holding.upsert({
+      where: { portfolioId_companyId: { portfolioId, companyId: company.id } },
+      update: {},
+      create: { portfolioId, companyId: company.id, quantity: 0, averageCost: 0 },
+    });
+  }
+
+  const holdings = await prismaService.holding.findMany({
+    where: { portfolioId },
+    select: { id: true, company: { select: { ticker: true } } },
+  });
+  for (const holding of holdings) {
+    await prismaService.holding.update({
+      where: { id: holding.id },
+      data: { realizedGainLoss: realized.get(holding.company.ticker) ?? 0 },
+    });
+  }
 }
 
 /**

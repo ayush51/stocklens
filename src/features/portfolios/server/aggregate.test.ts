@@ -254,4 +254,78 @@ describe("aggregatePortfolio", () => {
 
     expect(result.holdings[0].isStale).toBe(true);
   });
+  it("adds realized and unrealized per stock, and flags a deep loss", () => {
+    const holdings: HoldingInput[] = [
+      {
+        companyId: "a",
+        ticker: "AAA",
+        name: "A Co",
+        assetType: "STOCK",
+        quantity: "10",
+        averageCost: "100",
+        realizedGainLoss: "-50",
+      },
+      {
+        companyId: "b",
+        ticker: "BBB",
+        name: "B Co",
+        assetType: "STOCK",
+        quantity: "10",
+        averageCost: "100",
+        realizedGainLoss: "0",
+      },
+    ];
+    const quotes = new Map([
+      ["AAA", quote("AAA", "60")], // -400 unrealized (-40%), -450 total
+      ["BBB", quote("BBB", "110")], // +100 unrealized (+10%)
+    ]);
+
+    const result = aggregatePortfolio(holdings, quotes, now);
+    const aaa = result.holdings.find((h) => h.ticker === "AAA");
+    const bbb = result.holdings.find((h) => h.ticker === "BBB");
+
+    expect(aaa?.totalGainLoss).toBe("-450");
+    expect(aaa?.isDeepLoss).toBe(true);
+    expect(bbb?.totalGainLoss).toBe("100");
+    expect(bbb?.isDeepLoss).toBe(false);
+    expect(result.totalGainLoss).toBe("-350"); // -300 unrealized (-400 + 100) + -50 realized
+  });
+
+  it("counts fully sold positions in realized totals without adding them to holdings or market value", () => {
+    const holdings: HoldingInput[] = [
+      {
+        companyId: "a",
+        ticker: "AAA",
+        name: "A Co",
+        assetType: "STOCK",
+        quantity: "10",
+        averageCost: "100",
+        realizedGainLoss: "20",
+      },
+    ];
+    const result = aggregatePortfolio(holdings, new Map([["AAA", quote("AAA", "100")]]), now, [
+      {
+        companyId: "z",
+        ticker: "ZZZ",
+        name: "Z Co",
+        realizedGainLoss: "-300",
+        realizedGainLossTracked: true,
+      },
+    ]);
+
+    expect(result.totalRealizedGainLoss).toBe("-280");
+    expect(result.closedPositions).toEqual([
+      {
+        companyId: "z",
+        ticker: "ZZZ",
+        name: "Z Co",
+        realizedGainLoss: "-300",
+        realizedGainLossTracked: true,
+      },
+    ]);
+    expect(result.holdings).toHaveLength(1);
+    expect(result.estimatedMarketValue).toBe("1000");
+    expect(result.isPartial).toBe(false);
+    expect(result.totalGainLoss).toBe("-280");
+  });
 });

@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getDashboardSummary } from "@/features/portfolios/server/queries";
 import { PortfolioSummaryCard } from "@/features/portfolios/components/portfolio-summary";
 import { TopMovers } from "@/features/portfolios/components/top-movers";
+import { StockPnlTable } from "@/features/portfolios/components/stock-pnl-table";
 import { AllocationChart } from "@/features/portfolios/components/allocation-chart";
 import { PageHeader } from "@/shared/components/page-header";
 import { EmptyState } from "@/shared/components/empty-state";
@@ -53,6 +54,7 @@ export default async function DashboardPage() {
         description={`Cross-portfolio summary across ${summary.portfolioCount} portfolio${summary.portfolioCount === 1 ? "" : "s"}.`}
       />
       <PortfolioSummaryCard portfolio={summary} />
+      <StockPnlTable holdings={summary.holdings} closedPositions={summary.closedPositions} />
       <TopMovers holdings={summary.holdings} />
       <AllocationChart holdings={summary.holdings} />
       {summary.largestPositions.length > 0 ? (

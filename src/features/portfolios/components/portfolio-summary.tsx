@@ -75,7 +75,11 @@ export function PortfolioSummaryCard({ portfolio }: { portfolio: PortfolioSummar
         </CardTitle>
       </CardHeader>
       <CardContent className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        <Stat label="Invested capital" value={formatMoney(portfolio.investedCapital)} accent="bg-chart-1" />
+        <Stat
+          label="Cost basis (shares held)"
+          value={formatMoney(portfolio.investedCapital)}
+          accent="bg-chart-1"
+        />
         <Stat
           label={portfolio.isPartial ? "Est. market value" : "Market value"}
           value={formatMoney(portfolio.estimatedMarketValue)}

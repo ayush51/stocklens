@@ -8,6 +8,9 @@ import { isQuoteStale } from "@/features/market-data/server/staleness";
  * at all. */
 export const DEFAULT_CONCENTRATION_THRESHOLD_PCT = 10;
 
+/** A position this far below its average cost is flagged "deep loss" — a fact about the position, not a sell signal. */
+export const DEEP_LOSS_THRESHOLD_PCT = 25;
+
 export interface HoldingInput {
   companyId: string;
   ticker: string;
@@ -29,6 +32,26 @@ export interface HoldingInput {
   realizedGainLossTracked?: boolean;
 }
 
+/**
+ * A position that's been fully sold: no quantity left, but its realized
+ * gain/loss still belongs in the totals and the per-stock P&L view.
+ */
+export interface ClosedPositionInput {
+  companyId: string;
+  ticker: string;
+  name: string;
+  realizedGainLoss: Prisma.Decimal | string;
+  realizedGainLossTracked: boolean;
+}
+
+export interface ClosedPositionSummary {
+  companyId: string;
+  ticker: string;
+  name: string;
+  realizedGainLoss: string;
+  realizedGainLossTracked: boolean;
+}
+
 export interface HoldingSummary {
   companyId: string;
   ticker: string;
@@ -46,6 +69,8 @@ export interface HoldingSummary {
   marketValue: string | null;
   unrealizedGainLoss: string | null;
   unrealizedGainLossPct: string | null;
+  /** realizedGainLoss + unrealizedGainLoss — null when there's no live quote to compute the unrealized half. */
+  totalGainLoss: string | null;
   dailyGainLoss: string | null;
   dailyGainLossPct: string | null;
   /** Share of portfolio value, using market value where known and cost basis as a fallback. */
@@ -53,6 +78,8 @@ export interface HoldingSummary {
   isStale: boolean;
   quoteUnavailable: boolean;
   isOverConcentrationThreshold: boolean;
+  /** Down at least DEEP_LOSS_THRESHOLD_PCT from average cost. */
+  isDeepLoss: boolean;
 }
 
 export interface PortfolioAggregate {
@@ -64,10 +91,14 @@ export interface PortfolioAggregate {
   totalUnrealizedGainLoss: string | null;
   totalUnrealizedGainLossPct: string | null;
   totalDailyGainLoss: string | null;
+  /** Realized + unrealized — null when no holding has a live quote. */
+  totalGainLoss: string | null;
   totalRealizedGainLoss: string;
   /** True if any holding's realizedGainLoss isn't actually tracked — the total is a mix of real and untracked-as-zero figures. */
   isRealizedGainLossPartial: boolean;
   holdings: HoldingSummary[];
+  /** Fully sold positions with realized P&L on record — not part of holdings, allocation or market value. */
+  closedPositions: ClosedPositionSummary[];
   largestPositions: HoldingSummary[];
   concentrationWarnings: HoldingSummary[];
 }
@@ -86,6 +117,7 @@ export function aggregatePortfolio(
   holdings: HoldingInput[],
   quotes: Map<string, Quote>,
   now: Date = new Date(),
+  closedPositions: ClosedPositionInput[] = [],
 ): PortfolioAggregate {
   let investedCapital = new Prisma.Decimal(0);
   let estimatedMarketValue = new Prisma.Decimal(0);
@@ -95,6 +127,19 @@ export function aggregatePortfolio(
   let isPartial = false;
   let isRealizedGainLossPartial = false;
   let hasAnyQuote = false;
+
+  const closedSummaries: ClosedPositionSummary[] = closedPositions.map((closed) => {
+    const realizedGainLoss = decimal(closed.realizedGainLoss);
+    totalRealizedGainLoss = totalRealizedGainLoss.plus(realizedGainLoss);
+    if (!closed.realizedGainLossTracked) isRealizedGainLossPartial = true;
+    return {
+      companyId: closed.companyId,
+      ticker: closed.ticker,
+      name: closed.name,
+      realizedGainLoss: realizedGainLoss.toString(),
+      realizedGainLossTracked: closed.realizedGainLossTracked,
+    };
+  });
 
   const provisional = holdings.map((holding) => {
     const quantity = decimal(holding.quantity);
@@ -175,12 +220,14 @@ export function aggregatePortfolio(
       marketValue: p.marketValue?.toString() ?? null,
       unrealizedGainLoss: p.unrealizedGainLoss?.toString() ?? null,
       unrealizedGainLossPct: p.unrealizedGainLossPct?.toString() ?? null,
+      totalGainLoss: p.unrealizedGainLoss ? p.unrealizedGainLoss.plus(p.realizedGainLoss).toString() : null,
       dailyGainLoss: p.dailyGainLoss?.toString() ?? null,
       dailyGainLossPct: p.dailyGainLossPct?.toString() ?? null,
       allocationPct: allocationPct.toString(),
       isStale: p.quote ? isQuoteStale(p.quote, now) : false,
       quoteUnavailable: p.quote === null,
       isOverConcentrationThreshold: allocationPct.greaterThan(DEFAULT_CONCENTRATION_THRESHOLD_PCT),
+      isDeepLoss: p.unrealizedGainLossPct?.lessThanOrEqualTo(-DEEP_LOSS_THRESHOLD_PCT) ?? false,
     };
   });
 
@@ -200,9 +247,11 @@ export function aggregatePortfolio(
         ? totalUnrealizedGainLoss.dividedBy(investedCapital).times(100).toString()
         : null,
     totalDailyGainLoss: hasAnyQuote ? totalDailyGainLoss.toString() : null,
+    totalGainLoss: hasAnyQuote ? totalUnrealizedGainLoss.plus(totalRealizedGainLoss).toString() : null,
     totalRealizedGainLoss: totalRealizedGainLoss.toString(),
     isRealizedGainLossPartial,
     holdings: holdingSummaries,
+    closedPositions: closedSummaries,
     largestPositions,
     concentrationWarnings,
   };

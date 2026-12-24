@@ -3,6 +3,7 @@ import { getMarketDataProvider } from "@/features/market-data/server/get-provide
 import { getCachedQuotes } from "@/features/market-data/server/quote-cache";
 import {
   aggregatePortfolio,
+  type ClosedPositionInput,
   type HoldingInput,
   type HoldingSummary,
   type PortfolioAggregate,
@@ -26,6 +27,9 @@ export interface PortfolioSummary {
   stocks: HoldingSummary[];
   etfs: HoldingSummary[];
 }
+
+/** BrokerageConnection.scopes entry recorded when a sync wrote real realized P&L (see syncPortfolioFromMcpSnapshot). */
+export const REALIZED_PNL_SCOPE = "read:realized-pnl";
 
 export interface DashboardSummary extends PortfolioAggregate {
   portfolioCount: number;
@@ -88,9 +92,16 @@ async function fetchHoldingsByPortfolio(userId: string, opts?: { forceRefreshQuo
     );
   }
 
+  // A synced portfolio's realized figure is real once a sync has written
+  // Robinhood's per-trade P&L into it (recorded as a connection scope) — even
+  // though no Transaction rows back it.
+  const isRealizedSynced = (portfolio: (typeof portfolios)[number]) =>
+    portfolio.brokerageConnection?.scopes.includes(REALIZED_PNL_SCOPE) ?? false;
+
   const holdingInputsByPortfolioId = new Map<string, HoldingInput[]>(
     portfolios.map((portfolio) => {
       const transactedCompanyIds = transactedCompanyIdsByPortfolio.get(portfolio.id) ?? new Set();
+      const realizedSynced = isRealizedSynced(portfolio);
       const holdingInputs: HoldingInput[] = portfolio.holdings.map((holding) => ({
         companyId: holding.companyId,
         ticker: holding.company.ticker,
@@ -99,13 +110,37 @@ async function fetchHoldingsByPortfolio(userId: string, opts?: { forceRefreshQuo
         quantity: holding.quantity,
         averageCost: holding.averageCost,
         realizedGainLoss: holding.realizedGainLoss,
-        realizedGainLossTracked: transactedCompanyIds.has(holding.companyId),
+        realizedGainLossTracked: realizedSynced || transactedCompanyIds.has(holding.companyId),
       }));
       return [portfolio.id, holdingInputs];
     }),
   );
 
-  return { portfolios, holdingInputsByPortfolioId, quotes };
+  // Fully sold positions that still carry realized P&L. Kept out of
+  // `holdings` (and so out of quotes, allocation and market value) — they
+  // only feed the realized totals and the per-stock P&L view.
+  const closedHoldings = await prisma.holding.findMany({
+    where: { quantity: 0, realizedGainLoss: { not: 0 } },
+    include: { company: true },
+    orderBy: { company: { ticker: "asc" } },
+  });
+  const portfolioById = new Map(portfolios.map((p) => [p.id, p]));
+  const closedByPortfolioId = new Map<string, ClosedPositionInput[]>();
+  for (const holding of closedHoldings) {
+    const portfolio = portfolioById.get(holding.portfolioId);
+    if (!portfolio) continue;
+    const list = closedByPortfolioId.get(portfolio.id) ?? [];
+    list.push({
+      companyId: holding.companyId,
+      ticker: holding.company.ticker,
+      name: holding.company.name,
+      realizedGainLoss: holding.realizedGainLoss,
+      realizedGainLossTracked: isRealizedSynced(portfolio),
+    });
+    closedByPortfolioId.set(portfolio.id, list);
+  }
+
+  return { portfolios, holdingInputsByPortfolioId, closedByPortfolioId, quotes };
 }
 
 /**
@@ -118,11 +153,17 @@ export async function getPortfoliosForUser(
   userId: string,
   opts?: { forceRefreshQuotes?: boolean },
 ): Promise<PortfolioSummary[]> {
-  const { portfolios, holdingInputsByPortfolioId, quotes } = await fetchHoldingsByPortfolio(userId, opts);
+  const { portfolios, holdingInputsByPortfolioId, closedByPortfolioId, quotes } =
+    await fetchHoldingsByPortfolio(userId, opts);
 
   return portfolios.map((portfolio) => {
     const holdingInputs = holdingInputsByPortfolioId.get(portfolio.id) ?? [];
-    const aggregate = aggregatePortfolio(holdingInputs, quotes);
+    const aggregate = aggregatePortfolio(
+      holdingInputs,
+      quotes,
+      new Date(),
+      closedByPortfolioId.get(portfolio.id) ?? [],
+    );
 
     const stocks: HoldingSummary[] = [];
     const etfs: HoldingSummary[] = [];
@@ -159,8 +200,10 @@ export async function getPortfoliosForUser(
  * is only relative to itself, so those can't just be summed/concatenated).
  */
 export async function getDashboardSummary(userId: string): Promise<DashboardSummary> {
-  const { portfolios, holdingInputsByPortfolioId, quotes } = await fetchHoldingsByPortfolio(userId);
+  const { portfolios, holdingInputsByPortfolioId, closedByPortfolioId, quotes } =
+    await fetchHoldingsByPortfolio(userId);
   const allHoldingInputs = portfolios.flatMap((p) => holdingInputsByPortfolioId.get(p.id) ?? []);
-  const aggregate = aggregatePortfolio(allHoldingInputs, quotes);
+  const allClosed = portfolios.flatMap((p) => closedByPortfolioId.get(p.id) ?? []);
+  const aggregate = aggregatePortfolio(allHoldingInputs, quotes, new Date(), allClosed);
   return { ...aggregate, portfolioCount: portfolios.length };
 }
