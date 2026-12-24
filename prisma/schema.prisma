@@ -86,6 +86,7 @@ model Portfolio {
   transactions        Transaction[]
   brokerageConnection BrokerageConnection?
   csvImportJobs       CsvImportJob[]
+  realizedTrades      RealizedTrade[]
 
   @@index([workspaceId])
 }
@@ -150,6 +151,25 @@ model Transaction {
   @@index([portfolioId, occurredAt])
 }
 
+// One closing (sell) trade with the brokerage's own realized gain/loss on
+// it. Written by the Robinhood MCP sync from get_pnl_trade_history — it has
+// no cost-basis lots of its own, so this is the brokerage's figure, not
+// tax-adjusted (wash sales are not reflected). Replaced wholesale on each
+// sync that supplies trades; powers the dashboard's time-range realized P&L.
+model RealizedTrade {
+  id           String   @id @default(uuid()) @db.Uuid
+  portfolioId  String   @db.Uuid
+  companyId    String   @db.Uuid
+  soldAt       DateTime
+  realizedGain Decimal  @db.Decimal(20, 4)
+
+  portfolio Portfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  company   Company   @relation(fields: [companyId], references: [id])
+
+  @@index([portfolioId, soldAt])
+  @@index([companyId])
+}
+
 enum BrokerageConnectionStatus {
   CONNECTED
   NEEDS_REAUTH
@@ -169,6 +189,11 @@ model BrokerageConnection {
   // reference here — never the credential itself.
   credentialRef String?
   scopes        String[] // e.g. ["read:positions", "read:transactions"] — write scopes never issued
+  // Brokerage cash as of lastSyncedAt. Null until a sync supplies it — the
+  // positions snapshot alone has no cash figure.
+  cashBalance   Decimal?                  @db.Decimal(20, 4)
+  // Crypto holdings value as of lastSyncedAt (same source/caveats as cashBalance).
+  cryptoValue   Decimal?                  @db.Decimal(20, 4)
   lastSyncedAt  DateTime?
   createdAt     DateTime                  @default(now())
 
@@ -232,6 +257,7 @@ model Company {
 
   holdings               Holding[]
   transactions           Transaction[]
+  realizedTrades         RealizedTrade[]
   priceSnapshots         PriceSnapshot[]
   financialStatements    FinancialStatement[]
   secFilings             SecFiling[]

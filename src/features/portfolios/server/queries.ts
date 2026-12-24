@@ -1,4 +1,6 @@
+import { Prisma } from "@/generated/prisma/client";
 import { forUser } from "@/lib/db/rls";
+import { timeRangeStart, type TimeRangeKey } from "@/features/portfolios/lib/time-range";
 import { getMarketDataProvider } from "@/features/market-data/server/get-provider";
 import { getCachedQuotes } from "@/features/market-data/server/quote-cache";
 import {
@@ -33,6 +35,18 @@ export const REALIZED_PNL_SCOPE = "read:realized-pnl";
 
 export interface DashboardSummary extends PortfolioAggregate {
   portfolioCount: number;
+  /** Brokerage cash from the last sync — null if no synced portfolio has reported one yet. */
+  cashBalance: string | null;
+  /** When the cash figure was last synced. */
+  cashAsOf: Date | null;
+  /** Brokerage crypto value from the last sync — null if unknown. */
+  cryptoValue: string | null;
+  /** Market value of holdings + cash + crypto — null when cash is unknown (so it isn't understated). */
+  accountValue: string | null;
+  /** Every portfolio the user can see, for the portfolio picker. */
+  portfolios: { id: string; name: string; source: string }[];
+  /** The portfolio the summary is scoped to. */
+  selectedPortfolioId: string | null;
 }
 
 /**
@@ -52,7 +66,10 @@ export interface DashboardSummary extends PortfolioAggregate {
  * 30+ seconds serialized through Finnhub's real rate limit — the cache
  * turns a repeat load into a single DB query for the common case.
  */
-async function fetchHoldingsByPortfolio(userId: string, opts?: { forceRefreshQuotes?: boolean }) {
+async function fetchHoldingsByPortfolio(
+  userId: string,
+  opts?: { forceRefreshQuotes?: boolean; range?: TimeRangeKey },
+) {
   const prisma = forUser(userId);
 
   const portfolios = await prisma.portfolio.findMany({
@@ -98,6 +115,31 @@ async function fetchHoldingsByPortfolio(userId: string, opts?: { forceRefreshQuo
   const isRealizedSynced = (portfolio: (typeof portfolios)[number]) =>
     portfolio.brokerageConnection?.scopes.includes(REALIZED_PNL_SCOPE) ?? false;
 
+  // Realized P&L for a synced portfolio comes from its dated RealizedTrade
+  // rows, so it can be limited to the selected period. Other portfolios have
+  // no dated realized history, so they always show their all-time figure.
+  const rangeStart = timeRangeStart(opts?.range ?? "all");
+  const syncedPortfolioIds = portfolios.filter(isRealizedSynced).map((p) => p.id);
+  const trades =
+    syncedPortfolioIds.length === 0
+      ? []
+      : await prisma.realizedTrade.findMany({
+          where: {
+            portfolioId: { in: syncedPortfolioIds },
+            ...(rangeStart ? { soldAt: { gte: rangeStart } } : {}),
+          },
+          select: { portfolioId: true, companyId: true, realizedGain: true },
+        });
+  const tradeRealized = new Map<string, Prisma.Decimal>();
+  for (const trade of trades) {
+    const key = `${trade.portfolioId}:${trade.companyId}`;
+    tradeRealized.set(key, (tradeRealized.get(key) ?? new Prisma.Decimal(0)).plus(trade.realizedGain));
+  }
+  const realizedFor = (portfolio: (typeof portfolios)[number], companyId: string, stored: Prisma.Decimal) =>
+    isRealizedSynced(portfolio)
+      ? (tradeRealized.get(`${portfolio.id}:${companyId}`) ?? new Prisma.Decimal(0))
+      : stored;
+
   const holdingInputsByPortfolioId = new Map<string, HoldingInput[]>(
     portfolios.map((portfolio) => {
       const transactedCompanyIds = transactedCompanyIdsByPortfolio.get(portfolio.id) ?? new Set();
@@ -109,7 +151,7 @@ async function fetchHoldingsByPortfolio(userId: string, opts?: { forceRefreshQuo
         assetType: holding.company.assetType,
         quantity: holding.quantity,
         averageCost: holding.averageCost,
-        realizedGainLoss: holding.realizedGainLoss,
+        realizedGainLoss: realizedFor(portfolio, holding.companyId, holding.realizedGainLoss),
         realizedGainLossTracked: realizedSynced || transactedCompanyIds.has(holding.companyId),
       }));
       return [portfolio.id, holdingInputs];
@@ -120,7 +162,7 @@ async function fetchHoldingsByPortfolio(userId: string, opts?: { forceRefreshQuo
   // `holdings` (and so out of quotes, allocation and market value) — they
   // only feed the realized totals and the per-stock P&L view.
   const closedHoldings = await prisma.holding.findMany({
-    where: { quantity: 0, realizedGainLoss: { not: 0 } },
+    where: { quantity: 0 },
     include: { company: true },
     orderBy: { company: { ticker: "asc" } },
   });
@@ -129,12 +171,16 @@ async function fetchHoldingsByPortfolio(userId: string, opts?: { forceRefreshQuo
   for (const holding of closedHoldings) {
     const portfolio = portfolioById.get(holding.portfolioId);
     if (!portfolio) continue;
+    const realizedGainLoss = realizedFor(portfolio, holding.companyId, holding.realizedGainLoss);
+    // A fully sold stock with nothing realized in the selected period isn't part of that period's picture.
+    if (realizedGainLoss.isZero()) continue;
     const list = closedByPortfolioId.get(portfolio.id) ?? [];
     list.push({
       companyId: holding.companyId,
       ticker: holding.company.ticker,
       name: holding.company.name,
-      realizedGainLoss: holding.realizedGainLoss,
+      assetType: holding.company.assetType,
+      realizedGainLoss,
       realizedGainLossTracked: isRealizedSynced(portfolio),
     });
     closedByPortfolioId.set(portfolio.id, list);
@@ -199,11 +245,61 @@ export async function getPortfoliosForUser(
  * rather than one portfolio at a time (each portfolio's own allocationPct
  * is only relative to itself, so those can't just be summed/concatenated).
  */
-export async function getDashboardSummary(userId: string): Promise<DashboardSummary> {
-  const { portfolios, holdingInputsByPortfolioId, closedByPortfolioId, quotes } =
-    await fetchHoldingsByPortfolio(userId);
+export async function getDashboardSummary(
+  userId: string,
+  opts?: { range?: TimeRangeKey; portfolioId?: string | null },
+): Promise<DashboardSummary> {
+  const fetched = await fetchHoldingsByPortfolio(userId, { range: opts?.range });
+  const { holdingInputsByPortfolioId, closedByPortfolioId, quotes } = fetched;
+
+  // Portfolios are kept separate: the picker scopes every figure to one
+  // portfolio, so a family member's manual portfolio never leaks into the
+  // brokerage's totals. Default is the synced brokerage portfolio — the one
+  // that has cash and trade history — falling back to everything.
+  const allPortfolios = fetched.portfolios;
+  const selected =
+    allPortfolios.find((p) => p.id === opts?.portfolioId) ??
+    allPortfolios.find((p) => p.source === "ROBINHOOD_SYNC") ??
+    null;
+  const portfolios = selected ? [selected] : allPortfolios;
   const allHoldingInputs = portfolios.flatMap((p) => holdingInputsByPortfolioId.get(p.id) ?? []);
   const allClosed = portfolios.flatMap((p) => closedByPortfolioId.get(p.id) ?? []);
   const aggregate = aggregatePortfolio(allHoldingInputs, quotes, new Date(), allClosed);
-  return { ...aggregate, portfolioCount: portfolios.length };
+
+  const connections = portfolios
+    .map((p) => p.brokerageConnection)
+    .filter((c): c is NonNullable<typeof c> => c !== null && c.cashBalance !== null);
+  const cashBalance = connections.length
+    ? connections.reduce((sum, c) => sum.plus(c.cashBalance ?? 0), new Prisma.Decimal(0))
+    : null;
+  const cashAsOf = connections.reduce<Date | null>(
+    (latest, c) => (c.lastSyncedAt && (!latest || c.lastSyncedAt > latest) ? c.lastSyncedAt : latest),
+    null,
+  );
+
+  const cryptoConnections = portfolios
+    .map((p) => p.brokerageConnection)
+    .filter((c): c is NonNullable<typeof c> => c !== null && c.cryptoValue !== null);
+  const cryptoValue = cryptoConnections.length
+    ? cryptoConnections.reduce((sum, c) => sum.plus(c.cryptoValue ?? 0), new Prisma.Decimal(0))
+    : null;
+
+  return {
+    ...aggregate,
+    portfolioCount: portfolios.length,
+    cashBalance: cashBalance?.toString() ?? null,
+    cashAsOf,
+    cryptoValue: cryptoValue?.toString() ?? null,
+    accountValue: cashBalance
+      ? new Prisma.Decimal(aggregate.estimatedMarketValue)
+          .plus(cashBalance)
+          .plus(cryptoValue ?? 0)
+          .toString()
+      : null,
+    // Empty manual portfolios would only be noise in the picker.
+    portfolios: allPortfolios
+      .filter((p) => p.holdings.length > 0 || p.source === "ROBINHOOD_SYNC")
+      .map((p) => ({ id: p.id, name: p.name, source: p.source })),
+    selectedPortfolioId: selected?.id ?? null,
+  };
 }

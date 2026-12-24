@@ -40,6 +40,7 @@ export interface ClosedPositionInput {
   companyId: string;
   ticker: string;
   name: string;
+  assetType?: "STOCK" | "ETF";
   realizedGainLoss: Prisma.Decimal | string;
   realizedGainLossTracked: boolean;
 }
@@ -48,6 +49,7 @@ export interface ClosedPositionSummary {
   companyId: string;
   ticker: string;
   name: string;
+  assetType: "STOCK" | "ETF";
   realizedGainLoss: string;
   realizedGainLossTracked: boolean;
 }
@@ -136,6 +138,7 @@ export function aggregatePortfolio(
       companyId: closed.companyId,
       ticker: closed.ticker,
       name: closed.name,
+      assetType: closed.assetType ?? "STOCK",
       realizedGainLoss: realizedGainLoss.toString(),
       realizedGainLossTracked: closed.realizedGainLossTracked,
     };

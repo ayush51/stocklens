@@ -319,6 +319,7 @@ describe("aggregatePortfolio", () => {
         companyId: "z",
         ticker: "ZZZ",
         name: "Z Co",
+        assetType: "STOCK",
         realizedGainLoss: "-300",
         realizedGainLossTracked: true,
       },

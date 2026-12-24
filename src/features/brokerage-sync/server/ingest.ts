@@ -8,11 +8,24 @@ export interface McpPositionSnapshot {
 }
 
 /**
- * Realized gain/loss per ticker, summed from Robinhood's per-trade P&L
- * (get_pnl_trade_history). Keyed by upper-case ticker. Robinhood's own
- * figure — not tax-adjusted, so a wash-sale disallowance isn't reflected.
+ * One closing trade from Robinhood's get_pnl_trade_history. realizedGain is
+ * Robinhood's own figure — not tax-adjusted, so a wash-sale disallowance
+ * isn't reflected.
  */
-export type RealizedGainLossByTicker = Record<string, string | number>;
+export interface RealizedTradeSnapshot {
+  ticker: string;
+  soldAt: string | Date;
+  realizedGain: string | number;
+}
+
+export interface McpSyncOptions {
+  /** The complete trade history — replaces every stored trade for the portfolio. */
+  realizedTrades?: RealizedTradeSnapshot[];
+  /** Brokerage cash as reported by get_portfolio. */
+  cashBalance?: string | number;
+  /** Crypto value as reported by get_portfolio (crypto_value). */
+  cryptoValue?: string | number;
+}
 
 /** BrokerageConnection.scopes entry marking that a sync wrote real realized P&L — read by portfolios/server/queries.ts. */
 const REALIZED_PNL_SCOPE = "read:realized-pnl";
@@ -44,16 +57,18 @@ export interface McpSyncResult {
  * new snapshot (fully sold since the last sync) are zeroed out rather than
  * deleted, so a linked Thesis on a since-closed Holding survives.
  *
- * When realizedGainLossByTicker is passed it's authoritative for the whole
- * portfolio: every holding's realizedGainLoss is set to its entry (0 if
- * none), and fully sold tickers that only appear in it get a zero-quantity
- * holding so their realized P&L still shows up.
+ * When options.realizedTrades is passed it's authoritative for the whole
+ * portfolio: stored trades are replaced, every holding's realizedGainLoss is
+ * set to its trades' sum (0 if none), and fully sold tickers that only
+ * appear in the trades get a zero-quantity holding so their realized P&L
+ * still shows up.
  */
 export async function syncPortfolioFromMcpSnapshot(
   workspaceId: string,
   positions: McpPositionSnapshot[],
-  realizedGainLossByTicker?: RealizedGainLossByTicker,
+  options: McpSyncOptions = {},
 ): Promise<McpSyncResult> {
+  const { realizedTrades, cashBalance, cryptoValue } = options;
   const portfolio = await getOrCreateRobinhoodPortfolio(workspaceId);
 
   const synced: McpSyncResult["synced"] = [];
@@ -95,11 +110,11 @@ export async function syncPortfolioFromMcpSnapshot(
     closed.push({ ticker: holding.company.ticker, companyId: holding.companyId });
   }
 
-  if (realizedGainLossByTicker) {
-    await applyRealizedGainLoss(portfolio.id, realizedGainLossByTicker, skipped);
+  if (realizedTrades) {
+    await applyRealizedTrades(portfolio.id, realizedTrades, skipped);
   }
 
-  const scopes = realizedGainLossByTicker ? ["read:positions", REALIZED_PNL_SCOPE] : ["read:positions"];
+  const scopes = realizedTrades ? ["read:positions", REALIZED_PNL_SCOPE] : ["read:positions"];
   await prismaService.brokerageConnection.upsert({
     where: { portfolioId: portfolio.id },
     // Only ever widen the scopes — a sync without realized data must not
@@ -107,13 +122,17 @@ export async function syncPortfolioFromMcpSnapshot(
     update: {
       status: "CONNECTED",
       lastSyncedAt: new Date(),
-      ...(realizedGainLossByTicker ? { scopes } : {}),
+      ...(realizedTrades ? { scopes } : {}),
+      ...(cashBalance !== undefined ? { cashBalance } : {}),
+      ...(cryptoValue !== undefined ? { cryptoValue } : {}),
     },
     create: {
       portfolioId: portfolio.id,
       provider: "ROBINHOOD",
       status: "CONNECTED",
       scopes,
+      cashBalance: cashBalance ?? null,
+      cryptoValue: cryptoValue ?? null,
       lastSyncedAt: new Date(),
     },
   });
@@ -121,12 +140,16 @@ export async function syncPortfolioFromMcpSnapshot(
   return { portfolioId: portfolio.id, synced, skipped, closed };
 }
 
-async function applyRealizedGainLoss(
+async function applyRealizedTrades(
   portfolioId: string,
-  realizedByTicker: RealizedGainLossByTicker,
+  trades: RealizedTradeSnapshot[],
   skipped: McpSyncResult["skipped"],
 ) {
-  const realized = new Map(Object.entries(realizedByTicker).map(([t, v]) => [t.trim().toUpperCase(), v]));
+  const realized = new Map<string, number>();
+  for (const trade of trades) {
+    const ticker = trade.ticker.trim().toUpperCase();
+    realized.set(ticker, Math.round(((realized.get(ticker) ?? 0) + Number(trade.realizedGain)) * 100) / 100);
+  }
 
   // Fully sold tickers with no Holding row yet — create them closed (qty 0).
   const existing = await prismaService.holding.findMany({
@@ -158,6 +181,35 @@ async function applyRealizedGainLoss(
       data: { realizedGainLoss: realized.get(holding.company.ticker) ?? 0 },
     });
   }
+
+  // Replace the stored trades wholesale — the snapshot is the full history.
+  const companyIdByTicker = new Map<string, string>();
+  const rows: {
+    portfolioId: string;
+    companyId: string;
+    soldAt: Date;
+    realizedGain: string | number;
+  }[] = [];
+  for (const trade of trades) {
+    const ticker = trade.ticker.trim().toUpperCase();
+    let companyId = companyIdByTicker.get(ticker);
+    if (!companyId) {
+      const company = await resolveHeldCompany(ticker);
+      if (!company) continue; // already reported in `skipped` above when it had realized P&L
+      companyId = company.id;
+      companyIdByTicker.set(ticker, companyId);
+    }
+    rows.push({
+      portfolioId,
+      companyId,
+      soldAt: new Date(trade.soldAt),
+      realizedGain: trade.realizedGain,
+    });
+  }
+  await prismaService.$transaction([
+    prismaService.realizedTrade.deleteMany({ where: { portfolioId } }),
+    prismaService.realizedTrade.createMany({ data: rows }),
+  ]);
 }
 
 /**

@@ -5,6 +5,13 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getDashboardSummary } from "@/features/portfolios/server/queries";
 import { PortfolioSummaryCard } from "@/features/portfolios/components/portfolio-summary";
 import { TopMovers } from "@/features/portfolios/components/top-movers";
+import { PortfolioPicker } from "@/features/portfolios/components/portfolio-picker";
+import { SectorAllocationChart } from "@/features/portfolios/components/sector-allocation-chart";
+import { EtfTargetCard } from "@/features/portfolios/components/etf-target-card";
+import { groupBySector } from "@/features/portfolios/lib/sectors";
+import { planEtfTarget } from "@/features/portfolios/lib/etf-target";
+import { TimeRangeSelector } from "@/features/portfolios/components/time-range-selector";
+import { parseTimeRange, timeRangeLabel } from "@/features/portfolios/lib/time-range";
 import { StockPnlTable } from "@/features/portfolios/components/stock-pnl-table";
 import { AllocationChart } from "@/features/portfolios/components/allocation-chart";
 import { PageHeader } from "@/shared/components/page-header";
@@ -20,11 +27,18 @@ import {
 
 export const metadata = { title: "Dashboard" };
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string | string[]; portfolio?: string | string[] }>;
+}) {
   const user = await getCurrentUser();
   if (!user) return null;
 
-  const summary = await getDashboardSummary(user.id);
+  const params = await searchParams;
+  const range = parseTimeRange(params.range);
+  const portfolioParam = Array.isArray(params.portfolio) ? params.portfolio[0] : params.portfolio;
+  const summary = await getDashboardSummary(user.id, { range, portfolioId: portfolioParam });
 
   if (summary.holdings.length === 0) {
     return (
@@ -47,14 +61,49 @@ export default async function DashboardPage() {
     );
   }
 
+  const sectorGroups = groupBySector(summary.holdings, summary.closedPositions);
+  const sectorSlices = sectorGroups
+    .filter((g) => g.value > 0)
+    .map((g) => ({ sector: g.sector, pct: g.pct, value: g.value }));
+  const etfValue = sectorGroups.find((g) => g.sector === "ETFs")?.value ?? 0;
+  const holdingsValue = sectorGroups.reduce((sum, g) => sum + g.value, 0);
+  const etfPlan = planEtfTarget(
+    etfValue,
+    holdingsValue,
+    summary.cashBalance === null ? null : Number(summary.cashBalance),
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Dashboard"
-        description={`Cross-portfolio summary across ${summary.portfolioCount} portfolio${summary.portfolioCount === 1 ? "" : "s"}.`}
+        description="Everything you hold in the selected portfolio — portfolios are never combined."
       />
-      <PortfolioSummaryCard portfolio={summary} />
+      <PortfolioPicker
+        portfolios={summary.portfolios}
+        selectedId={summary.selectedPortfolioId}
+        range={range}
+      />
+      <div className="space-y-2">
+        <TimeRangeSelector current={range} basePath="/dashboard" portfolioId={summary.selectedPortfolioId} />
+        <p className="text-muted-foreground text-xs">
+          The period applies to realized P&amp;L (money from shares you sold). Unrealized G/L is always since
+          you bought, and Today is today&apos;s price move.
+        </p>
+      </div>
+      <PortfolioSummaryCard
+        portfolio={summary}
+        cash={{
+          balance: summary.cashBalance,
+          crypto: summary.cryptoValue,
+          accountValue: summary.accountValue,
+          asOf: summary.cashAsOf,
+        }}
+        rangeLabel={range === "all" ? undefined : timeRangeLabel(range)}
+      />
       <StockPnlTable holdings={summary.holdings} closedPositions={summary.closedPositions} />
+      <SectorAllocationChart slices={sectorSlices} />
+      <EtfTargetCard plan={etfPlan} />
       <TopMovers holdings={summary.holdings} />
       <AllocationChart holdings={summary.holdings} />
       {summary.largestPositions.length > 0 ? (

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,6 +9,7 @@ import {
   type ClosedPositionSummary,
   type HoldingSummary,
 } from "@/features/portfolios/server/aggregate";
+import { groupBySector } from "@/features/portfolios/lib/sectors";
 import {
   formatMoney,
   gainLossArrow,
@@ -29,9 +31,15 @@ interface Row {
   isDeepLoss: boolean;
 }
 
+function totalOf(row: Row): number {
+  return row.total === null ? Number.NEGATIVE_INFINITY : Number(row.total);
+}
+
+/** Best to worst within a sector; stocks with no total yet (no live quote) sink to the bottom. */
 function toRows(holdings: HoldingSummary[], closed: ClosedPositionSummary[]): Row[] {
-  const open: Row[] = holdings.map((h) => ({
-    key: h.companyId,
+  const open: Row[] = holdings.map((h, i) => ({
+    // companyId alone isn't unique: the same stock can be held in two portfolios.
+    key: `${h.companyId}-${i}`,
     ticker: h.ticker,
     isClosed: false,
     realized: h.realizedGainLoss,
@@ -43,8 +51,8 @@ function toRows(holdings: HoldingSummary[], closed: ClosedPositionSummary[]): Ro
     isOverConcentrationThreshold: h.isOverConcentrationThreshold,
     isDeepLoss: h.isDeepLoss,
   }));
-  const sold: Row[] = closed.map((c) => ({
-    key: c.companyId,
+  const sold: Row[] = closed.map((c, i) => ({
+    key: `sold-${c.companyId}-${i}`,
     ticker: c.ticker,
     isClosed: true,
     realized: c.realizedGainLoss,
@@ -56,11 +64,7 @@ function toRows(holdings: HoldingSummary[], closed: ClosedPositionSummary[]): Ro
     isOverConcentrationThreshold: false,
     isDeepLoss: false,
   }));
-  // Best to worst; stocks with no total yet (no live quote) sink to the bottom.
-  return [...open, ...sold].sort(
-    (a, b) =>
-      (b.total === null ? -Infinity : Number(b.total)) - (a.total === null ? -Infinity : Number(a.total)),
-  );
+  return [...open, ...sold].sort((a, b) => totalOf(b) - totalOf(a));
 }
 
 function Money({ value, tracked = true }: { value: string | null; tracked?: boolean }) {
@@ -74,9 +78,10 @@ function Money({ value, tracked = true }: { value: string | null; tracked?: bool
 }
 
 /**
- * Money actually made or lost on each stock: realized (shares already sold)
- * plus unrealized (shares still held). Facts only — the flags describe a
- * position's size and drawdown, they are not buy/sell/hold advice.
+ * Money actually made or lost on each stock, grouped by sector into
+ * collapsible sections: realized (shares already sold) plus unrealized
+ * (shares still held). Facts only — the flags describe a position's size
+ * and drawdown, they are not buy/sell/hold advice.
  */
 export function StockPnlTable({
   holdings,
@@ -85,78 +90,102 @@ export function StockPnlTable({
   holdings: HoldingSummary[];
   closedPositions: ClosedPositionSummary[];
 }) {
-  const rows = toRows(holdings, closedPositions);
-  if (rows.length === 0) return null;
+  const groups = groupBySector(holdings, closedPositions);
+  if (groups.length === 0) return null;
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Profit &amp; loss by stock</CardTitle>
+        <CardTitle>Profit &amp; loss by sector</CardTitle>
         <CardDescription>
-          Realized (already sold) + unrealized (still held), best to worst. Realized comes from Robinhood and
-          isn&apos;t adjusted for wash sales.
+          Open a sector to see each stock: realized (already sold) + unrealized (still held), best to worst.
+          Realized comes from Robinhood and isn&apos;t adjusted for wash sales.
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Stock</TableHead>
-              <TableHead className="text-right">Realized</TableHead>
-              <TableHead className="text-right">Unrealized</TableHead>
-              <TableHead className="text-right">Total</TableHead>
-              <TableHead>Flags</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((row) => (
-              <TableRow key={row.key}>
-                <TableCell className="font-medium">
-                  <div className="flex items-center gap-1.5">
-                    <Link href={`/companies/${row.ticker}`} className="hover:underline">
-                      {row.ticker}
-                    </Link>
-                    {row.isClosed ? <Badge variant="outline">sold</Badge> : null}
-                  </div>
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  <Money value={row.realized} tracked={row.realizedTracked} />
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  <Money value={row.unrealized} />
-                  {row.unrealizedPct !== null ? (
-                    <span className="text-muted-foreground ml-1 text-xs">
-                      ({formatPercent(row.unrealizedPct)})
-                    </span>
-                  ) : null}
-                </TableCell>
-                <TableCell className="text-right font-semibold tabular-nums">
-                  <Money value={row.total} tracked={row.realizedTracked || row.isClosed === false} />
-                </TableCell>
-                <TableCell>
-                  <div className="flex flex-wrap gap-1">
-                    {row.isOverConcentrationThreshold && row.allocationPct !== null ? (
-                      <Badge
-                        variant="destructive"
-                        title="Share of portfolio value is above the concentration threshold"
-                      >
-                        {Number(row.allocationPct).toFixed(1)}% of portfolio
-                      </Badge>
-                    ) : null}
-                    {row.isDeepLoss ? (
-                      <Badge
-                        variant="outline"
-                        title={`Down at least ${DEEP_LOSS_THRESHOLD_PCT}% from average cost`}
-                      >
-                        down {DEEP_LOSS_THRESHOLD_PCT}%+ from cost
-                      </Badge>
-                    ) : null}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+      <CardContent className="space-y-2">
+        {groups.map((group) => {
+          const rows = toRows(group.holdings, group.closed);
+          const heldCount = group.holdings.length;
+          return (
+            <details key={group.sector} className="group rounded-lg border">
+              <summary className="hover:bg-muted/50 flex cursor-pointer list-none items-center gap-3 rounded-lg px-3 py-2.5 [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="text-muted-foreground size-4 shrink-0 transition-transform group-open:rotate-90" />
+                <span className="font-medium">{group.sector}</span>
+                <span className="text-muted-foreground text-xs">
+                  {heldCount} held
+                  {group.closed.length > 0 ? ` · ${group.closed.length} sold` : ""}
+                </span>
+                <span className="text-muted-foreground ml-auto hidden text-xs tabular-nums sm:inline">
+                  {group.pct.toFixed(1)}% · {formatMoney(String(group.value))}
+                </span>
+                <span className="text-sm font-semibold tabular-nums">
+                  <Money value={String(group.total)} />
+                </span>
+              </summary>
+              <div className="border-t px-1 pb-1">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Stock</TableHead>
+                      <TableHead className="text-right">Realized</TableHead>
+                      <TableHead className="text-right">Unrealized</TableHead>
+                      <TableHead className="text-right">Total</TableHead>
+                      <TableHead>Flags</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {rows.map((row) => (
+                      <TableRow key={row.key}>
+                        <TableCell className="font-medium">
+                          <div className="flex items-center gap-1.5">
+                            <Link href={`/companies/${row.ticker}`} className="hover:underline">
+                              {row.ticker}
+                            </Link>
+                            {row.isClosed ? <Badge variant="outline">sold</Badge> : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          <Money value={row.realized} tracked={row.realizedTracked} />
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          <Money value={row.unrealized} />
+                          {row.unrealizedPct !== null ? (
+                            <span className="text-muted-foreground ml-1 text-xs">
+                              ({formatPercent(row.unrealizedPct)})
+                            </span>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="text-right font-semibold tabular-nums">
+                          <Money value={row.total} tracked={row.realizedTracked || !row.isClosed} />
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap gap-1">
+                            {row.isOverConcentrationThreshold && row.allocationPct !== null ? (
+                              <Badge
+                                variant="destructive"
+                                title="Share of portfolio value is above the concentration threshold"
+                              >
+                                {Number(row.allocationPct).toFixed(1)}% of portfolio
+                              </Badge>
+                            ) : null}
+                            {row.isDeepLoss ? (
+                              <Badge
+                                variant="outline"
+                                title={`Down at least ${DEEP_LOSS_THRESHOLD_PCT}% from average cost`}
+                              >
+                                down {DEEP_LOSS_THRESHOLD_PCT}%+ from cost
+                              </Badge>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </details>
+          );
+        })}
       </CardContent>
     </Card>
   );
