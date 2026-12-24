@@ -52,6 +52,25 @@ const SECTOR_BY_TICKER: Record<string, string> = {
   EVTL: "Industrials",
 };
 
+/** One stable color per sector, shared by the pie chart, legend and table so a sector looks the same everywhere. */
+const SECTOR_COLORS: Record<string, string> = {
+  Technology: "var(--chart-1)",
+  Semiconductors: "var(--chart-4)",
+  "Communication Services": "var(--chart-2)",
+  ETFs: "var(--chart-3)",
+  Financials: "var(--chart-5)",
+  "Consumer Discretionary": "oklch(0.68 0.14 200)",
+  Industrials: "oklch(0.70 0.17 130)",
+  "Health Care": "oklch(0.68 0.2 350)",
+  Energy: "oklch(0.72 0.12 60)",
+  Utilities: "oklch(0.62 0.12 280)",
+  "Consumer Staples": "oklch(0.66 0.1 30)",
+};
+
+export function sectorColor(sector: string): string {
+  return SECTOR_COLORS[sector] ?? "var(--muted-foreground)";
+}
+
 export const ETF_SECTOR = "ETFs";
 export const OTHER_SECTOR = "Other";
 

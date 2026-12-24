@@ -5,7 +5,9 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getDashboardSummary } from "@/features/portfolios/server/queries";
 import { PortfolioSummaryCard } from "@/features/portfolios/components/portfolio-summary";
 import { TopMovers } from "@/features/portfolios/components/top-movers";
-import { PortfolioPicker } from "@/features/portfolios/components/portfolio-picker";
+import { CryptoCard } from "@/features/portfolios/components/crypto-card";
+import { RealizedChart } from "@/features/portfolios/components/realized-chart";
+import { CashCard } from "@/features/portfolios/components/cash-card";
 import { SectorAllocationChart } from "@/features/portfolios/components/sector-allocation-chart";
 import { EtfTargetCard } from "@/features/portfolios/components/etf-target-card";
 import { groupBySector } from "@/features/portfolios/lib/sectors";
@@ -30,15 +32,13 @@ export const metadata = { title: "Dashboard" };
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ range?: string | string[]; portfolio?: string | string[] }>;
+  searchParams: Promise<{ range?: string | string[] }>;
 }) {
   const user = await getCurrentUser();
   if (!user) return null;
 
-  const params = await searchParams;
-  const range = parseTimeRange(params.range);
-  const portfolioParam = Array.isArray(params.portfolio) ? params.portfolio[0] : params.portfolio;
-  const summary = await getDashboardSummary(user.id, { range, portfolioId: portfolioParam });
+  const range = parseTimeRange((await searchParams).range);
+  const summary = await getDashboardSummary(user.id, { range });
 
   if (summary.holdings.length === 0) {
     return (
@@ -77,15 +77,10 @@ export default async function DashboardPage({
     <div className="space-y-6">
       <PageHeader
         title="Dashboard"
-        description="Everything you hold in the selected portfolio — portfolios are never combined."
-      />
-      <PortfolioPicker
-        portfolios={summary.portfolios}
-        selectedId={summary.selectedPortfolioId}
-        range={range}
+        description="Your synced Robinhood account. Other portfolios stay separate on the Portfolios page and are never counted here."
       />
       <div className="space-y-2">
-        <TimeRangeSelector current={range} basePath="/dashboard" portfolioId={summary.selectedPortfolioId} />
+        <TimeRangeSelector current={range} basePath="/dashboard" />
         <p className="text-muted-foreground text-xs">
           The period applies to realized P&amp;L (money from shares you sold). Unrealized G/L is always since
           you bought, and Today is today&apos;s price move.
@@ -93,19 +88,26 @@ export default async function DashboardPage({
       </div>
       <PortfolioSummaryCard
         portfolio={summary}
-        cash={{
-          balance: summary.cashBalance,
-          crypto: summary.cryptoValue,
-          accountValue: summary.accountValue,
-          asOf: summary.cashAsOf,
-        }}
         rangeLabel={range === "all" ? undefined : timeRangeLabel(range)}
       />
-      <StockPnlTable holdings={summary.holdings} closedPositions={summary.closedPositions} />
-      <SectorAllocationChart slices={sectorSlices} />
+      <RealizedChart
+        series={summary.realizedSeries}
+        periodLabel={range === "all" ? "all time" : timeRangeLabel(range)}
+      />
+      <CashCard
+        cash={summary.cashBalance}
+        crypto={summary.cryptoValue}
+        accountValue={summary.accountValue}
+        asOf={summary.cashAsOf}
+      />
+      <CryptoCard positions={summary.cryptoPositions} />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <AllocationChart holdings={summary.holdings} />
+        <SectorAllocationChart slices={sectorSlices} />
+      </div>
       <EtfTargetCard plan={etfPlan} />
+      <StockPnlTable holdings={summary.holdings} closedPositions={summary.closedPositions} />
       <TopMovers holdings={summary.holdings} />
-      <AllocationChart holdings={summary.holdings} />
       {summary.largestPositions.length > 0 ? (
         <Card>
           <CardHeader>

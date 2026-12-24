@@ -18,6 +18,17 @@ export interface RealizedTradeSnapshot {
   realizedGain: string | number;
 }
 
+/** One crypto holding from get_crypto_positions, priced with get_crypto_quotes. */
+export interface CryptoPositionSnapshot {
+  symbol: string;
+  name: string;
+  quantity: string | number;
+  /** Total cost basis in USD (direct_cost_basis), not per coin. */
+  costBasis: string | number;
+  /** Current USD price per coin (mark price). */
+  price: string | number;
+}
+
 export interface McpSyncOptions {
   /** The complete trade history — replaces every stored trade for the portfolio. */
   realizedTrades?: RealizedTradeSnapshot[];
@@ -25,6 +36,8 @@ export interface McpSyncOptions {
   cashBalance?: string | number;
   /** Crypto value as reported by get_portfolio (crypto_value). */
   cryptoValue?: string | number;
+  /** Per-coin detail behind cryptoValue. */
+  cryptoPositions?: CryptoPositionSnapshot[];
 }
 
 /** BrokerageConnection.scopes entry marking that a sync wrote real realized P&L — read by portfolios/server/queries.ts. */
@@ -68,7 +81,7 @@ export async function syncPortfolioFromMcpSnapshot(
   positions: McpPositionSnapshot[],
   options: McpSyncOptions = {},
 ): Promise<McpSyncResult> {
-  const { realizedTrades, cashBalance, cryptoValue } = options;
+  const { realizedTrades, cashBalance, cryptoValue, cryptoPositions } = options;
   const portfolio = await getOrCreateRobinhoodPortfolio(workspaceId);
 
   const synced: McpSyncResult["synced"] = [];
@@ -125,6 +138,7 @@ export async function syncPortfolioFromMcpSnapshot(
       ...(realizedTrades ? { scopes } : {}),
       ...(cashBalance !== undefined ? { cashBalance } : {}),
       ...(cryptoValue !== undefined ? { cryptoValue } : {}),
+      ...(cryptoPositions ? { cryptoPositions: toCryptoJson(cryptoPositions) } : {}),
     },
     create: {
       portfolioId: portfolio.id,
@@ -133,11 +147,45 @@ export async function syncPortfolioFromMcpSnapshot(
       scopes,
       cashBalance: cashBalance ?? null,
       cryptoValue: cryptoValue ?? null,
+      ...(cryptoPositions ? { cryptoPositions: toCryptoJson(cryptoPositions) } : {}),
       lastSyncedAt: new Date(),
     },
   });
 
   return { portfolioId: portfolio.id, synced, skipped, closed };
+}
+
+function toCryptoJson(positions: CryptoPositionSnapshot[]) {
+  return positions.map((p) => ({
+    symbol: p.symbol.trim().toUpperCase(),
+    name: p.name,
+    quantity: String(p.quantity),
+    costBasis: String(p.costBasis),
+    price: String(p.price),
+  }));
+}
+
+/**
+ * Updates only the crypto figures on the Robinhood portfolio's connection —
+ * for a crypto-only refresh that doesn't need to re-send every position.
+ * Returns false when there's no synced portfolio yet (nothing to attach to).
+ */
+export async function syncCryptoSnapshot(
+  workspaceId: string,
+  snapshot: { cryptoValue: string | number; cryptoPositions: CryptoPositionSnapshot[] },
+): Promise<boolean> {
+  const portfolio = await prismaService.portfolio.findFirst({
+    where: { workspaceId, source: "ROBINHOOD_SYNC" },
+  });
+  if (!portfolio) return false;
+  const result = await prismaService.brokerageConnection.updateMany({
+    where: { portfolioId: portfolio.id },
+    data: {
+      cryptoValue: snapshot.cryptoValue,
+      cryptoPositions: toCryptoJson(snapshot.cryptoPositions),
+    },
+  });
+  return result.count > 0;
 }
 
 async function applyRealizedTrades(

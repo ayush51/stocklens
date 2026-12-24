@@ -46,7 +46,7 @@ export function AllocationChart({ holdings }: { holdings: HoldingSummary[] }) {
           Share of portfolio value by holding — market value where known, cost basis as a fallback.
         </p>
       </CardHeader>
-      <CardContent className="flex items-center gap-6">
+      <CardContent className="flex flex-col items-center gap-6 sm:flex-row lg:flex-col xl:flex-row">
         <ChartContainer config={chartConfig} className="aspect-square h-[220px] w-[220px] shrink-0">
           <PieChart>
             <ChartTooltip
@@ -62,7 +62,7 @@ export function AllocationChart({ holdings }: { holdings: HoldingSummary[] }) {
             </Pie>
           </PieChart>
         </ChartContainer>
-        <div className="grid flex-1 grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
+        <div className="grid w-full flex-1 grid-cols-1 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-2 lg:grid-cols-2">
           {data.map((entry, i) => (
             <div key={entry.name} className="flex items-center gap-1.5 truncate">
               <span

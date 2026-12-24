@@ -194,6 +194,9 @@ model BrokerageConnection {
   cashBalance   Decimal?                  @db.Decimal(20, 4)
   // Crypto holdings value as of lastSyncedAt (same source/caveats as cashBalance).
   cryptoValue   Decimal?                  @db.Decimal(20, 4)
+  // Per-coin snapshot as of lastSyncedAt: [{ symbol, name, quantity, costBasis, price }].
+  // Display-only data written by the sync, never queried by field — hence Json.
+  cryptoPositions Json?
   lastSyncedAt  DateTime?
   createdAt     DateTime                  @default(now())
 

@@ -24,14 +24,6 @@ type PortfolioSummaryCardData = Pick<
   | "concentrationWarnings"
 >;
 
-/** Brokerage cash + the account total it implies — only the cross-portfolio dashboard has these. */
-export interface PortfolioCashData {
-  balance: string | null;
-  crypto: string | null;
-  accountValue: string | null;
-  asOf: Date | null;
-}
-
 function gainLossAccent(value: string | null): string {
   if (value === null || Number(value) === 0) return "bg-muted-foreground";
   return Number(value) > 0 ? "bg-emerald-500" : "bg-rose-500";
@@ -68,11 +60,9 @@ function Stat({
 
 export function PortfolioSummaryCard({
   portfolio,
-  cash,
   rangeLabel,
 }: {
   portfolio: PortfolioSummaryCardData;
-  cash?: PortfolioCashData;
   /** Label of the selected realized-P&L period, shown on the Realized card. */
   rangeLabel?: string;
 }) {
@@ -91,9 +81,7 @@ export function PortfolioSummaryCard({
           ) : null}
         </CardTitle>
       </CardHeader>
-      <CardContent
-        className={`grid grid-cols-2 gap-4 sm:grid-cols-3 ${cash ? "lg:grid-cols-4" : "lg:grid-cols-5"}`}
-      >
+      <CardContent className={`grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5`}>
         <Stat
           label="Cost basis (shares held)"
           value={formatMoney(portfolio.investedCapital)}
@@ -104,41 +92,6 @@ export function PortfolioSummaryCard({
           value={formatMoney(portfolio.estimatedMarketValue)}
           accent="bg-chart-4"
         />
-        {cash ? (
-          <>
-            <Stat
-              label="Cash available"
-              value={formatMoney(cash.balance)}
-              accent="bg-chart-2"
-              badge={
-                cash.balance === null
-                  ? {
-                      text: "not synced",
-                      title: "Cash is recorded the next time your Robinhood account is synced.",
-                    }
-                  : undefined
-              }
-            />
-            <Stat
-              label="Crypto"
-              value={formatMoney(cash.crypto)}
-              accent="bg-chart-5"
-              badge={
-                cash.crypto === null
-                  ? {
-                      text: "not synced",
-                      title: "Crypto is recorded the next time your Robinhood account is synced.",
-                    }
-                  : undefined
-              }
-            />
-            <Stat
-              label="Account value (shares + cash + crypto)"
-              value={formatMoney(cash.accountValue)}
-              accent="bg-chart-3"
-            />
-          </>
-        ) : null}
         <Stat
           label="Unrealized G/L"
           value={

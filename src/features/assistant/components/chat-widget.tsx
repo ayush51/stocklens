@@ -14,7 +14,7 @@ interface Message {
 const WELCOME: Message = {
   role: "assistant",
   content:
-    "Ask me about your holdings — allocation, concentration, what a thesis says, or how to think about a position. I only work from your real portfolio data, and I won't tell you to buy, sell, or hold.",
+    "Ask me about your holdings — allocation, concentration, what a thesis says — or about the market: prices, news, earnings, any company. I use your real portfolio data plus a live web search, and I won't tell you to buy, sell, or hold.",
 };
 
 export function ChatWidget() {
@@ -96,7 +96,7 @@ export function ChatWidget() {
 
       <div className="border-t p-3">
         <p className="text-muted-foreground mb-2 text-[11px]">
-          AI-generated, grounded in your real holdings — not investment advice.
+          AI-generated; uses your holdings and web search — not investment advice. Check sources.
         </p>
         <form
           onSubmit={(e) => {

@@ -6,7 +6,7 @@ import { getAISummaryProvider } from "@/features/ai-summaries/server/get-provide
 import { buildPortfolioContext } from "@/features/assistant/server/build-context";
 import { chatRequestSchema } from "@/features/assistant/validation/chat";
 
-const PROMPT_VERSION = "portfolio-chat-v1";
+const PROMPT_VERSION = "portfolio-chat-v2-web";
 
 /**
  * User-triggered only, same reasoning as the other AI actions — each call

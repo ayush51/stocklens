@@ -5,6 +5,9 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getPortfoliosForUser } from "@/features/portfolios/server/queries";
 import { HoldingsTable } from "@/features/portfolios/components/holdings-table";
 import { PortfolioSummaryCard } from "@/features/portfolios/components/portfolio-summary";
+import { TimeRangeSelector } from "@/features/portfolios/components/time-range-selector";
+import { RealizedChart } from "@/features/portfolios/components/realized-chart";
+import { parseTimeRange, timeRangeLabel } from "@/features/portfolios/lib/time-range";
 import { AllocationChart } from "@/features/portfolios/components/allocation-chart";
 import { CreatePortfolioDialog } from "@/features/portfolios/components/create-portfolio-dialog";
 import { AddTransactionDialog } from "@/features/portfolios/components/add-transaction-dialog";
@@ -15,13 +18,19 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 export const metadata = { title: "Portfolios" };
 
-export default async function PortfoliosPage() {
+export default async function PortfoliosPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string | string[] }>;
+}) {
   const user = await getCurrentUser();
   if (!user) {
     redirect("/sign-in");
   }
 
-  const portfolios = await getPortfoliosForUser(user.id);
+  const range = parseTimeRange((await searchParams).range);
+  const portfolios = await getPortfoliosForUser(user.id, { range });
+  const periodLabel = range === "all" ? "all time" : timeRangeLabel(range);
 
   return (
     <div className="space-y-8">
@@ -35,6 +44,16 @@ export default async function PortfoliosPage() {
           </>
         }
       />
+
+      {portfolios.length > 0 ? (
+        <div className="space-y-2">
+          <TimeRangeSelector current={range} basePath="/portfolios" />
+          <p className="text-muted-foreground text-xs">
+            The period applies to realized P&amp;L (money from shares you sold) in each synced portfolio.
+            Unrealized G/L is always since you bought.
+          </p>
+        </div>
+      ) : null}
 
       {portfolios.length === 0 ? (
         <EmptyState
@@ -72,7 +91,11 @@ export default async function PortfoliosPage() {
               />
             ) : (
               <>
-                <PortfolioSummaryCard portfolio={portfolio} />
+                <PortfolioSummaryCard
+                  portfolio={portfolio}
+                  rangeLabel={range === "all" ? undefined : timeRangeLabel(range)}
+                />
+                <RealizedChart series={portfolio.realizedSeries} periodLabel={periodLabel} />
                 <AllocationChart holdings={[...portfolio.stocks, ...portfolio.etfs]} />
 
                 {portfolio.stocks.length > 0 ? (
@@ -81,7 +104,7 @@ export default async function PortfoliosPage() {
                       <CardTitle>Stocks</CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <HoldingsTable rows={portfolio.stocks} />
+                      <HoldingsTable rows={portfolio.stocks} groupBySector />
                     </CardContent>
                   </Card>
                 ) : null}
