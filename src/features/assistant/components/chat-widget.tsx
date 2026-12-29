@@ -40,7 +40,11 @@ export function ChatWidget() {
       // too) — a long-running chat shouldn't grow the request without bound.
       const history = nextMessages.slice(-20).map((m) => ({ role: m.role, content: m.content }));
       const result = await sendChatMessage({ messages: history });
-      setMessages((prev) => [...prev, { role: "assistant", content: result.reply }]);
+      if ("error" in result) {
+        setError(result.error);
+      } else {
+        setMessages((prev) => [...prev, { role: "assistant", content: result.reply }]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "The assistant couldn't respond.");
     } finally {

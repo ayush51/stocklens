@@ -29,7 +29,17 @@ export interface CryptoPositionSnapshot {
   price: string | number;
 }
 
+/** Account totals from get_portfolio at the moment of the sync. */
+export interface AccountSnapshot {
+  totalValue: string | number;
+  equityValue: string | number;
+  cash: string | number;
+  cryptoValue: string | number;
+}
+
 export interface McpSyncOptions {
+  /** Recorded as one point in the account-value history. */
+  accountSnapshot?: AccountSnapshot;
   /** The complete trade history — replaces every stored trade for the portfolio. */
   realizedTrades?: RealizedTradeSnapshot[];
   /** Brokerage cash as reported by get_portfolio. */
@@ -81,7 +91,7 @@ export async function syncPortfolioFromMcpSnapshot(
   positions: McpPositionSnapshot[],
   options: McpSyncOptions = {},
 ): Promise<McpSyncResult> {
-  const { realizedTrades, cashBalance, cryptoValue, cryptoPositions } = options;
+  const { realizedTrades, cashBalance, cryptoValue, cryptoPositions, accountSnapshot } = options;
   const portfolio = await getOrCreateRobinhoodPortfolio(workspaceId);
 
   const synced: McpSyncResult["synced"] = [];
@@ -127,6 +137,10 @@ export async function syncPortfolioFromMcpSnapshot(
     await applyRealizedTrades(portfolio.id, realizedTrades, skipped);
   }
 
+  if (accountSnapshot) {
+    await prismaService.portfolioSnapshot.create({ data: { portfolioId: portfolio.id, ...accountSnapshot } });
+  }
+
   const scopes = realizedTrades ? ["read:positions", REALIZED_PNL_SCOPE] : ["read:positions"];
   await prismaService.brokerageConnection.upsert({
     where: { portfolioId: portfolio.id },
@@ -170,6 +184,19 @@ function toCryptoJson(positions: CryptoPositionSnapshot[]) {
  * for a crypto-only refresh that doesn't need to re-send every position.
  * Returns false when there's no synced portfolio yet (nothing to attach to).
  */
+/** Records one account-value point for the Robinhood portfolio without re-sending positions. */
+export async function recordAccountSnapshot(
+  workspaceId: string,
+  snapshot: AccountSnapshot,
+): Promise<boolean> {
+  const portfolio = await prismaService.portfolio.findFirst({
+    where: { workspaceId, source: "ROBINHOOD_SYNC" },
+  });
+  if (!portfolio) return false;
+  await prismaService.portfolioSnapshot.create({ data: { portfolioId: portfolio.id, ...snapshot } });
+  return true;
+}
+
 export async function syncCryptoSnapshot(
   workspaceId: string,
   snapshot: { cryptoValue: string | number; cryptoPositions: CryptoPositionSnapshot[] },

@@ -134,6 +134,7 @@ const TEMPLATE_PROPOSAL_SYSTEM_INSTRUCTION = `You are helping propose a starting
 {"metrics": [{"keySlug": string, "label": string, "description": string, "unit": string, "whyItMatters": string, "reportedIn": string}]}`;
 
 const MODEL = "gemini-2.5-flash";
+const FALLBACK_MODEL = "gemini-2.5-flash-lite";
 
 /**
  * Wraps a raw Gemini SDK call so every failure mode (network error,
@@ -151,10 +152,13 @@ async function callGeminiResponse(
   try {
     response = await fn();
   } catch (error) {
-    logger.error("gemini_request_failed", {
-      operation,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    const message = error instanceof Error ? error.message : String(error);
+    logger.error("gemini_request_failed", { operation, error: message });
+    // 429 / RESOURCE_EXHAUSTED means the key's quota is used up, not that the
+    // service is down — say so, and let callers fall back (see chat()).
+    if (message.includes("RESOURCE_EXHAUSTED") || message.includes('"code":429')) {
+      throw new AppError("RATE_LIMITED", "The AI's usage quota is used up for now. Try again later.");
+    }
     throw new AppError("UPSTREAM_UNAVAILABLE", "The AI provider is temporarily unavailable.");
   }
 
@@ -217,29 +221,51 @@ export function createGeminiAISummaryProvider(apiKey: string): AISummaryProvider
     },
 
     async chat(request: ChatRequest): Promise<AISummaryResult> {
-      const response = await callGeminiResponse("chat", () =>
-        client.models.generateContent({
-          model: MODEL,
-          contents: request.messages.map((m) => ({
-            role: m.role === "assistant" ? "model" : "user",
-            parts: [{ text: m.content }],
-          })),
-          config: {
-            systemInstruction: `${CHAT_SYSTEM_INSTRUCTION}\n\n<portfolio_context>\n${request.context}\n</portfolio_context>`,
-            // Live web access: Gemini decides when to search and runs the
-            // query on Google's side; the sources it used come back in
-            // groundingMetadata and are appended to the reply.
-            tools: [{ googleSearch: {} }],
-          },
-        }),
-      );
-
-      const sources = formatGroundingSources(response.candidates?.[0]?.groundingMetadata?.groundingChunks);
-      return {
-        content: `${response.text ?? ""}${sources}`,
-        model: MODEL,
-        promptVersion: request.promptVersion,
-      };
+      // Quota is per model, and the search tool has its own limits — so when
+      // a call is rate-limited, step down: the same model without web search,
+      // then a lighter model. Only quota errors trigger a fallback; anything
+      // else is a real failure and surfaces immediately.
+      const attempts = [
+        { model: MODEL, search: true },
+        { model: MODEL, search: false },
+        { model: FALLBACK_MODEL, search: false },
+      ];
+      let lastError: unknown;
+      for (const attempt of attempts) {
+        try {
+          const response = await callGeminiResponse("chat", () =>
+            client.models.generateContent({
+              model: attempt.model,
+              contents: request.messages.map((m) => ({
+                role: m.role === "assistant" ? "model" : "user",
+                parts: [{ text: m.content }],
+              })),
+              config: {
+                systemInstruction: `${CHAT_SYSTEM_INSTRUCTION}\n\n<portfolio_context>\n${request.context}\n</portfolio_context>`,
+                // Live web access: Gemini decides when to search and runs the
+                // query on Google's side; the sources it used come back in
+                // groundingMetadata and are appended to the reply.
+                ...(attempt.search ? { tools: [{ googleSearch: {} }] } : {}),
+              },
+            }),
+          );
+          const sources = attempt.search
+            ? formatGroundingSources(response.candidates?.[0]?.groundingMetadata?.groundingChunks)
+            : "";
+          const note = attempt.search
+            ? ""
+            : "\n\n(Web search was unavailable for this answer — it's based on your portfolio data and the model's general knowledge, not live data.)";
+          return {
+            content: `${response.text ?? ""}${sources}${note}`,
+            model: attempt.model,
+            promptVersion: request.promptVersion,
+          };
+        } catch (error) {
+          lastError = error;
+          if (!(error instanceof AppError) || error.code !== "RATE_LIMITED") throw error;
+        }
+      }
+      throw lastError;
     },
 
     async draftThesis(request: ThesisDraftRequest): Promise<AISummaryResult> {

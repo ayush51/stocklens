@@ -1,5 +1,12 @@
 import { Prisma } from "@/generated/prisma/client";
 import { forUser } from "@/lib/db/rls";
+import {
+  summarizeTax,
+  washSaleWatch,
+  type TaxSummary,
+  type TaxTrade,
+  type WashSaleWatchRow,
+} from "@/features/portfolios/lib/tax";
 import { buildRealizedSeries, type RealizedSeries } from "@/features/portfolios/lib/realized-series";
 import { parseCryptoPositions, type CryptoPositionRow } from "@/features/portfolios/lib/crypto";
 import { timeRangeStart, type TimeRangeKey } from "@/features/portfolios/lib/time-range";
@@ -47,6 +54,14 @@ export interface DashboardSummary extends PortfolioAggregate {
   cryptoValue: string | null;
   /** Cumulative realized P&L over the selected period — null when nothing was realized in it. */
   realizedSeries: RealizedSeries | null;
+  /** Account value at each sync in the selected period, oldest first. */
+  valueHistory: { takenAt: string; totalValue: number }[];
+  /** When the selected portfolio's positions were last synced from the brokerage. */
+  lastSyncedAt: Date | null;
+  /** Year-to-date realized P&L turned into an estimated tax position — null with no synced trades. */
+  tax: TaxSummary | null;
+  /** Loss sales still inside the 30-day wash-sale window, soonest-clear first. */
+  washSales: WashSaleWatchRow[];
   /** Per-coin detail behind cryptoValue — null when the sync hasn't recorded it. */
   cryptoPositions: CryptoPositionRow[] | null;
   /** Market value of holdings + cash + crypto — null when cash is unknown (so it isn't understated). */
@@ -124,16 +139,33 @@ async function fetchHoldingsByPortfolio(
   // no dated realized history, so they always show their all-time figure.
   const rangeStart = timeRangeStart(opts?.range ?? "all");
   const syncedPortfolioIds = portfolios.filter(isRealizedSynced).map((p) => p.id);
-  const trades =
+  // All dated trades (a few hundred rows at most): the period filters realized
+  // P&L, but the tax summary and wash-sale watch need the full year/last 30 days
+  // regardless of the selected period.
+  const allTrades =
     syncedPortfolioIds.length === 0
       ? []
       : await prisma.realizedTrade.findMany({
-          where: {
-            portfolioId: { in: syncedPortfolioIds },
-            ...(rangeStart ? { soldAt: { gte: rangeStart } } : {}),
+          where: { portfolioId: { in: syncedPortfolioIds } },
+          select: {
+            portfolioId: true,
+            companyId: true,
+            realizedGain: true,
+            soldAt: true,
+            company: { select: { ticker: true } },
           },
-          select: { portfolioId: true, companyId: true, realizedGain: true, soldAt: true },
         });
+  const trades = rangeStart ? allTrades.filter((t) => t.soldAt >= rangeStart) : allTrades;
+  const taxTradesByPortfolioId = new Map<string, TaxTrade[]>();
+  for (const trade of allTrades) {
+    const list = taxTradesByPortfolioId.get(trade.portfolioId) ?? [];
+    list.push({
+      ticker: trade.company.ticker,
+      soldAt: trade.soldAt,
+      realizedGain: Number(trade.realizedGain),
+    });
+    taxTradesByPortfolioId.set(trade.portfolioId, list);
+  }
   const tradeRealized = new Map<string, Prisma.Decimal>();
   for (const trade of trades) {
     const key = `${trade.portfolioId}:${trade.companyId}`;
@@ -203,7 +235,14 @@ async function fetchHoldingsByPortfolio(
     closedByPortfolioId.set(portfolio.id, list);
   }
 
-  return { portfolios, holdingInputsByPortfolioId, closedByPortfolioId, seriesByPortfolioId, quotes };
+  return {
+    portfolios,
+    holdingInputsByPortfolioId,
+    closedByPortfolioId,
+    seriesByPortfolioId,
+    taxTradesByPortfolioId,
+    quotes,
+  };
 }
 
 /**
@@ -268,7 +307,13 @@ export async function getDashboardSummary(
   opts?: { range?: TimeRangeKey },
 ): Promise<DashboardSummary> {
   const fetched = await fetchHoldingsByPortfolio(userId, { range: opts?.range });
-  const { holdingInputsByPortfolioId, closedByPortfolioId, seriesByPortfolioId, quotes } = fetched;
+  const {
+    holdingInputsByPortfolioId,
+    closedByPortfolioId,
+    seriesByPortfolioId,
+    taxTradesByPortfolioId,
+    quotes,
+  } = fetched;
 
   // Portfolios are never combined. The dashboard is the synced brokerage
   // portfolio only — the one that has cash and trade history. Other
@@ -293,6 +338,24 @@ export async function getDashboardSummary(
     null,
   );
 
+  const taxTrades = portfolios[0] ? (taxTradesByPortfolioId.get(portfolios[0].id) ?? []) : [];
+  const ytdStart = timeRangeStart("ytd");
+  const ytdNet = taxTrades
+    .filter((t) => !ytdStart || t.soldAt >= ytdStart)
+    .reduce((sum, t) => sum + t.realizedGain, 0);
+
+  const historyStart = timeRangeStart(opts?.range ?? "all");
+  const history = portfolios[0]
+    ? await forUser(userId).portfolioSnapshot.findMany({
+        where: {
+          portfolioId: portfolios[0].id,
+          ...(historyStart ? { takenAt: { gte: historyStart } } : {}),
+        },
+        orderBy: { takenAt: "asc" },
+        select: { takenAt: true, totalValue: true },
+      })
+    : [];
+
   const cryptoConnections = portfolios
     .map((p) => p.brokerageConnection)
     .filter((c): c is NonNullable<typeof c> => c !== null && c.cryptoValue !== null);
@@ -306,6 +369,13 @@ export async function getDashboardSummary(
     cashBalance: cashBalance?.toString() ?? null,
     cashAsOf,
     cryptoValue: cryptoValue?.toString() ?? null,
+    valueHistory: history.map((h) => ({
+      takenAt: h.takenAt.toISOString(),
+      totalValue: Number(h.totalValue),
+    })),
+    lastSyncedAt: portfolios[0]?.brokerageConnection?.lastSyncedAt ?? null,
+    tax: taxTrades.length > 0 ? summarizeTax(ytdNet) : null,
+    washSales: washSaleWatch(taxTrades),
     realizedSeries: portfolios[0] ? (seriesByPortfolioId.get(portfolios[0].id) ?? null) : null,
     cryptoPositions: parseCryptoPositions(portfolios[0]?.brokerageConnection?.cryptoPositions ?? null),
     accountValue: cashBalance

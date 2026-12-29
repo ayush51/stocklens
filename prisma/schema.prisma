@@ -87,6 +87,7 @@ model Portfolio {
   brokerageConnection BrokerageConnection?
   csvImportJobs       CsvImportJob[]
   realizedTrades      RealizedTrade[]
+  snapshots           PortfolioSnapshot[]
 
   @@index([workspaceId])
 }
@@ -168,6 +169,24 @@ model RealizedTrade {
 
   @@index([portfolioId, soldAt])
   @@index([companyId])
+}
+
+// Point-in-time account totals recorded at each brokerage sync, from the
+// brokerage's own get_portfolio figures — the only history of account value
+// the app has (the brokerage API gives none), so the value-over-time chart
+// starts at the first sync after this table existed and fills in from there.
+model PortfolioSnapshot {
+  id          String   @id @default(uuid()) @db.Uuid
+  portfolioId String   @db.Uuid
+  takenAt     DateTime @default(now())
+  totalValue  Decimal  @db.Decimal(20, 4)
+  equityValue Decimal  @db.Decimal(20, 4)
+  cash        Decimal  @db.Decimal(20, 4)
+  cryptoValue Decimal  @db.Decimal(20, 4)
+
+  portfolio Portfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+
+  @@index([portfolioId, takenAt])
 }
 
 enum BrokerageConnectionStatus {

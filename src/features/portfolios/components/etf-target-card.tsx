@@ -1,3 +1,6 @@
+import Link from "next/link";
+
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatMoney } from "@/features/portfolios/lib/format";
 import type { EtfTargetPlan } from "@/features/portfolios/lib/etf-target";
@@ -7,7 +10,17 @@ import type { EtfTargetPlan } from "@/features/portfolios/lib/etf-target";
  * two ways to close the gap. Arithmetic only — whether to sell stocks (a
  * taxable event) or add money is the user's call.
  */
-export function EtfTargetCard({ plan }: { plan: EtfTargetPlan }) {
+export const ETF_TARGET_PRESETS = [30, 40, 50, 60, 70] as const;
+
+export function EtfTargetCard({ plan, range = "all" }: { plan: EtfTargetPlan; range?: string }) {
+  const presetHref = (pct: number) => {
+    const params = new URLSearchParams();
+    if (range !== "all") params.set("range", range);
+    if (pct !== 50) params.set("etf", String(pct));
+    const query = params.toString();
+    return query ? `/dashboard?${query}` : "/dashboard";
+  };
+
   const reached = plan.moveFromStocks === 0;
   const progress = Math.min(100, (plan.currentPct / plan.targetPct) * 100);
   const cash = plan.cashAvailable;
@@ -21,6 +34,22 @@ export function EtfTargetCard({ plan }: { plan: EtfTargetPlan }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <nav aria-label="ETF target" className="flex flex-wrap items-center gap-1.5">
+          <span className="text-muted-foreground mr-1 text-xs">Target:</span>
+          {ETF_TARGET_PRESETS.map((pct) => (
+            <Link
+              key={pct}
+              href={presetHref(pct)}
+              aria-current={pct === plan.targetPct ? "page" : undefined}
+              className={buttonVariants({
+                variant: pct === plan.targetPct ? "default" : "outline",
+                size: "sm",
+              })}
+            >
+              {pct}%
+            </Link>
+          ))}
+        </nav>
         <div
           className="bg-muted h-2 overflow-hidden rounded-full"
           role="progressbar"
