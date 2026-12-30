@@ -7,6 +7,8 @@ import { PortfolioSummaryCard } from "@/features/portfolios/components/portfolio
 import { TopMovers } from "@/features/portfolios/components/top-movers";
 import { TaxCard } from "@/features/portfolios/components/tax-card";
 import { ThemeCard } from "@/features/portfolios/components/theme-card";
+import { VixCard } from "@/features/portfolios/components/vix-card";
+import { getVix } from "@/features/market-data/server/vix";
 import { SyncBanner } from "@/features/portfolios/components/sync-banner";
 import { ValueHistoryChart } from "@/features/portfolios/components/value-history-chart";
 import { themeExposure } from "@/features/portfolios/lib/themes";
@@ -49,7 +51,7 @@ export default async function DashboardPage({
   const etfTarget = (ETF_TARGET_PRESETS as readonly number[]).includes(etfParam)
     ? etfParam
     : DEFAULT_ETF_TARGET_PCT;
-  const summary = await getDashboardSummary(user.id, { range });
+  const [summary, vix] = await Promise.all([getDashboardSummary(user.id, { range }), getVix()]);
 
   if (summary.holdings.length === 0) {
     return (
@@ -105,6 +107,7 @@ export default async function DashboardPage({
         series={summary.realizedSeries}
         periodLabel={range === "all" ? "all time" : timeRangeLabel(range)}
       />
+      <VixCard vix={vix} />
       <CashCard
         cash={summary.cashBalance}
         crypto={summary.cryptoValue}
