@@ -52,12 +52,14 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
           SUPABASE_SERVICE_ROLE_KEY: placeholder
 
-      - name: Dependency audit (informational)
-        # Non-blocking: current high-severity findings are transitive dev
-        # deps bundled inside Next.js itself (postcss, sharp) with no fix
-        # available short of downgrading Next to an old major version.
-        # Surfaced here for visibility, not treated as a merge gate.
-        run: npm audit --audit-level=high || true
+      - name: Dependency audit (production dependencies)
+        # Blocks on critical findings in what ships to production. The few
+        # remaining high findings are the Prisma CLI chain (needs Prisma 8,
+        # a major bump) and the PostCSS copy bundled inside Next (build
+        # time only); Dependabot tracks both. Review them when this runs.
+        run: |
+          npm audit --omit=dev --audit-level=high || echo "::warning::npm audit reports high findings (see log)"
+          npm audit --omit=dev --audit-level=critical
 
   e2e:
     name: Playwright smoke tests
