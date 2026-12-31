@@ -22,8 +22,45 @@ const PUBLIC_PATHS = [
   "/api/csp-report",
 ];
 
+/**
+ * Strict policy trialled in REPORT-ONLY mode next to the enforced one in
+ * next.config.ts: scripts need this request's one-time nonce, so an injected
+ * script would be refused. Violations are logged via /api/csp-report. Once the
+ * log stays quiet across every page, move this to an enforced header and drop
+ * 'unsafe-inline' from script-src in next.config.ts.
+ */
+function strictCsp(nonce: string): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    "connect-src 'self' https://*.supabase.co",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "report-uri /api/csp-report",
+  ].join("; ");
+}
+
 export async function middleware(request: NextRequest) {
-  let response = NextResponse.next({ request });
+  const nonce = btoa(crypto.randomUUID());
+  const csp = strictCsp(nonce);
+
+  // Next reads the nonce from the REQUEST's CSP header and stamps it on its
+  // own scripts; the layout reads x-nonce for the theme script.
+  const nextWithNonce = () => {
+    const headers = new Headers(request.headers);
+    headers.set("x-nonce", nonce);
+    headers.set("Content-Security-Policy-Report-Only", csp);
+    const res = NextResponse.next({ request: { headers } });
+    res.headers.set("Content-Security-Policy-Report-Only", csp);
+    return res;
+  };
+
+  let response = nextWithNonce();
 
   const supabase = createServerClient(
     clientEnv.NEXT_PUBLIC_SUPABASE_URL,
@@ -35,7 +72,7 @@ export async function middleware(request: NextRequest) {
         },
         setAll(cookiesToSet) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-          response = NextResponse.next({ request });
+          response = nextWithNonce();
           cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
         },
       },
