@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "postinstall": "prisma generate",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:ci": "vitest run --exclude 'src/**/*.integration.test.ts' --exclude src/lib/db/rls.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",

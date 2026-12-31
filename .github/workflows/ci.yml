@@ -13,6 +13,17 @@ jobs:
   checks:
     name: Lint, format, types, unit tests, build
     runs-on: ubuntu-latest
+    env:
+      # Dummy, well-formed values so Prisma's config load (npm ci runs
+      # `prisma generate`), build-time env validation (src/lib/env.ts) and
+      # the unit tests all work — this job never contacts a real database
+      # or Supabase project, it only proves the app compiles and tests pass.
+      DATABASE_URL: postgresql://user:pass@localhost:5432/db
+      DIRECT_URL: postgresql://user:pass@localhost:5432/db
+      SERVICE_DATABASE_URL: postgresql://user:pass@localhost:5432/db
+      NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
+      SUPABASE_SERVICE_ROLE_KEY: placeholder
     steps:
       - uses: actions/checkout@v4
 
@@ -36,21 +47,15 @@ jobs:
         run: npx prisma validate
 
       - name: Unit tests
-        run: npm run test
+        # Skips the three tests that need a real Supabase database
+        # (rls.test.ts and the *.integration.test.ts files); run those locally
+        # with `npm test`. CI has no database to point them at.
+        run: npm run test:ci
 
       - name: Production build
         run: npm run build
         env:
-          # Dummy, well-formed values so build-time env validation
-          # (src/lib/env.ts) passes — this job never contacts a real
-          # database or Supabase project, it only proves the app compiles.
           NODE_ENV: production
-          DATABASE_URL: postgresql://user:pass@localhost:5432/db
-          DIRECT_URL: postgresql://user:pass@localhost:5432/db
-          SERVICE_DATABASE_URL: postgresql://user:pass@localhost:5432/db
-          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
-          SUPABASE_SERVICE_ROLE_KEY: placeholder
 
       - name: Dependency audit (production dependencies)
         # Blocks on critical findings in what ships to production. The few
