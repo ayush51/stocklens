@@ -8,6 +8,8 @@ import { PortfolioSummaryCard } from "@/features/portfolios/components/portfolio
 import { TimeRangeSelector } from "@/features/portfolios/components/time-range-selector";
 import { RealizedChart } from "@/features/portfolios/components/realized-chart";
 import { parseTimeRange, timeRangeLabel } from "@/features/portfolios/lib/time-range";
+import { VixCard } from "@/features/portfolios/components/vix-card";
+import { getVix } from "@/features/market-data/server/vix";
 import { TopMovers } from "@/features/portfolios/components/top-movers";
 import { SectorAllocationChart } from "@/features/portfolios/components/sector-allocation-chart";
 import { groupBySector, toSectorSlices } from "@/features/portfolios/lib/sectors";
@@ -32,7 +34,7 @@ export default async function PortfoliosPage({
   }
 
   const range = parseTimeRange((await searchParams).range);
-  const portfolios = await getPortfoliosForUser(user.id, { range });
+  const [portfolios, vix] = await Promise.all([getPortfoliosForUser(user.id, { range }), getVix()]);
   const periodLabel = range === "all" ? "all time" : timeRangeLabel(range);
 
   return (
@@ -47,6 +49,8 @@ export default async function PortfoliosPage({
           </>
         }
       />
+
+      <VixCard vix={vix} />
 
       {portfolios.length > 0 ? (
         <div className="space-y-2">
