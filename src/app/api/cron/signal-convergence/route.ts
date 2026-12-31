@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { env } from "@/lib/env";
+import { isValidCronAuth } from "@/lib/auth/cron";
 import { logger } from "@/lib/logger";
 import { ingestAllSignalSources } from "@/features/signal-convergence/server/ingestion";
 
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
   }
 
   const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${env.CRON_SECRET}`) {
+  if (!isValidCronAuth(authHeader, env.CRON_SECRET)) {
     logger.warn("signal_convergence_cron_rejected", { reason: "invalid or missing auth header" });
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth/session";
 import { ensureWorkspaceForUser } from "@/lib/auth/ensure-workspace";
 import { forUser } from "@/lib/db/rls";
 import { AppError } from "@/lib/errors";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { thesisFormSchema } from "@/features/thesis/validation/thesis";
 import { generateThesisDraft } from "@/features/thesis/server/generate-draft";
 import type { ThesisDraftContent } from "@/features/thesis/lib/thesis-draft-schema";
@@ -105,6 +106,7 @@ export async function draftThesisWithAi(
   ticker: string,
   companyName: string,
 ): Promise<ThesisDraftContent> {
-  await requireUser();
+  const user = await requireUser();
+  await enforceRateLimit(`ai:thesis-draft:${user.id}`, 20, 60 * 60);
   return generateThesisDraft(companyId, cik, ticker, companyName);
 }

@@ -1,34 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = {
-  workspaceMember: { findFirst: vi.fn() },
-  auditLog: { count: vi.fn(), create: vi.fn() },
-};
-vi.mock("@/lib/db/rls", () => ({ forUser: () => db }));
+const checkRateLimit = vi.fn();
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: (...a: unknown[]) => checkRateLimit(...a) }));
 
 import { DAILY_CHAT_LIMIT, recordChatMessageOrLimit } from "./chat-limit";
 
 describe("recordChatMessageOrLimit", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    db.workspaceMember.findFirst.mockResolvedValue({ workspaceId: "ws" });
-  });
+  beforeEach(() => checkRateLimit.mockReset());
 
-  it("records a message and allows it while under the cap", async () => {
-    db.auditLog.count.mockResolvedValue(DAILY_CHAT_LIMIT - 1);
+  it("allows a message while under the cap", async () => {
+    checkRateLimit.mockResolvedValue({ allowed: true, remaining: 3 });
     await expect(recordChatMessageOrLimit("u")).resolves.toBe(false);
-    expect(db.auditLog.create).toHaveBeenCalledOnce();
+    expect(checkRateLimit).toHaveBeenCalledWith("chat:u", DAILY_CHAT_LIMIT, 24 * 60 * 60);
   });
 
-  it("blocks without recording once the cap is reached", async () => {
-    db.auditLog.count.mockResolvedValue(DAILY_CHAT_LIMIT);
+  it("reports the user as limited once the cap is reached", async () => {
+    checkRateLimit.mockResolvedValue({ allowed: false, remaining: 0 });
     await expect(recordChatMessageOrLimit("u")).resolves.toBe(true);
-    expect(db.auditLog.create).not.toHaveBeenCalled();
-  });
-
-  it("doesn't block when the user has no workspace to attribute to", async () => {
-    db.workspaceMember.findFirst.mockResolvedValue(null);
-    await expect(recordChatMessageOrLimit("u")).resolves.toBe(false);
-    expect(db.auditLog.count).not.toHaveBeenCalled();
   });
 });

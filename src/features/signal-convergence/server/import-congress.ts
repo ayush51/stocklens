@@ -1,6 +1,7 @@
 "use server";
 
-import { requireUser } from "@/lib/auth/session";
+import { requireAdmin } from "@/lib/auth/admin";
+import { AppError } from "@/lib/errors";
 import { revalidatePath } from "next/cache";
 import { prismaService } from "@/lib/db/prisma-service";
 import {
@@ -27,14 +28,14 @@ function daysBetween(earlier: string, later: string): number {
 
 /**
  * Real write path for "how to manually import congressional data" (see
- * this feature's README/docs). Any signed-in user can trigger this in
- * this single-workspace personal app — the data itself is global
+ * this feature's README/docs). Admin only (ADMIN_USER_IDS) — the data itself is global
  * reference data (not tenant-scoped), same footing as
  * GovernmentContractEvent/InsiderTransactionEvent, so writes go through
  * prismaService, not a workspace-scoped client.
  */
 export async function importCongressionalCsv(csvText: string): Promise<ImportCongressResult> {
-  await requireUser();
+  await requireAdmin();
+  if (csvText.length > 1_000_000) throw new AppError("VALIDATION_ERROR", "CSV is too large (limit 1 MB).");
 
   const { records, issues } = parseManualCongressCsv(csvText);
   let inserted = 0;

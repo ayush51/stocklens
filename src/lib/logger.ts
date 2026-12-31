@@ -10,15 +10,23 @@ interface LogFields {
   [key: string]: unknown;
 }
 
-const SECRET_KEY_PATTERN = /(key|token|secret|password|credential)/i;
+const SECRET_KEY_PATTERN = /(key|token|secret|password|credential|authorization|cookie|email)/i;
+const MAX_DEPTH = 5;
+
+function redactValue(value: unknown, depth: number): unknown {
+  if (depth >= MAX_DEPTH || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, depth + 1));
+  if (value instanceof Date) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, inner] of Object.entries(value)) {
+    out[key] = SECRET_KEY_PATTERN.test(key) ? "[redacted]" : redactValue(inner, depth + 1);
+  }
+  return out;
+}
 
 function redact(fields?: LogFields): LogFields | undefined {
   if (!fields) return fields;
-  const redacted: LogFields = {};
-  for (const [key, value] of Object.entries(fields)) {
-    redacted[key] = SECRET_KEY_PATTERN.test(key) ? "[redacted]" : value;
-  }
-  return redacted;
+  return redactValue(fields, 0) as LogFields;
 }
 
 function log(level: LogLevel, message: string, fields?: LogFields) {

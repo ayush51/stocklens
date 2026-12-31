@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth/session";
 import { ensureWorkspaceForUser } from "@/lib/auth/ensure-workspace";
 import { forUser } from "@/lib/db/rls";
 import { AppError } from "@/lib/errors";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { getOrResolveCompanyByTicker } from "@/features/companies/server/queries";
 import { recomputeHolding } from "@/features/portfolios/server/service";
 import { getPortfoliosForUser } from "@/features/portfolios/server/queries";
@@ -98,6 +99,7 @@ export async function createManualTransaction(input: unknown): Promise<void> {
  */
 export async function refreshPortfolioQuotes(): Promise<void> {
   const authUser = await requireUser();
+  await enforceRateLimit(`quotes:refresh:${authUser.id}`, 20, 60 * 60);
   await getPortfoliosForUser(authUser.id, { forceRefreshQuotes: true });
 
   revalidatePath("/portfolios");

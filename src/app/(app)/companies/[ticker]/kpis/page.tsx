@@ -18,15 +18,7 @@ export default async function CompanyKpisPage({ params }: { params: Promise<{ ti
       <EmptyState
         title="No KPI template yet"
         description="Company-specific metrics beyond standard financials (like Oracle's RPO or Meta's Daily Active People) aren't curated for this company yet."
-        action={
-          <ProposeTemplateButton
-            companyId={company.id}
-            ticker={ticker}
-            companyName={company.name}
-            sector={company.sector}
-            industry={company.industry}
-          />
-        }
+        action={<ProposeTemplateButton companyId={company.id} />}
       />
     );
   }

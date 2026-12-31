@@ -1,0 +1,24 @@
+-- Not run automatically. Restores the previous (weaker) state if the migration breaks the app.
+DROP POLICY IF EXISTS audit_log_select ON "AuditLog";
+DROP POLICY IF EXISTS audit_log_insert ON "AuditLog";
+CREATE POLICY tenant_isolation ON "AuditLog"
+  USING ("workspaceId" IN (SELECT app_private.current_user_workspace_ids()))
+  WITH CHECK ("workspaceId" IN (SELECT app_private.current_user_workspace_ids()));
+GRANT UPDATE, DELETE ON "AuditLog" TO app_user;
+
+DROP POLICY IF EXISTS ai_summary_select ON "AISummary";
+DROP POLICY IF EXISTS ai_summary_insert ON "AISummary";
+DROP POLICY IF EXISTS ai_summary_update ON "AISummary";
+DROP POLICY IF EXISTS ai_summary_delete ON "AISummary";
+CREATE POLICY tenant_isolation ON "AISummary"
+  USING ("workspaceId" IS NULL OR "workspaceId" IN (SELECT app_private.current_user_workspace_ids()))
+  WITH CHECK ("workspaceId" IS NULL OR "workspaceId" IN (SELECT app_private.current_user_workspace_ids()));
+
+GRANT INSERT, DELETE ON "Workspace" TO app_user;
+GRANT INSERT, UPDATE, DELETE ON "WorkspaceMember" TO app_user;
+CREATE POLICY workspace_insert ON "Workspace" FOR INSERT WITH CHECK (true);
+CREATE POLICY workspace_delete ON "Workspace" FOR DELETE USING (id IN (SELECT app_private.current_user_workspace_ids()));
+CREATE POLICY workspace_member_insert ON "WorkspaceMember" FOR INSERT WITH CHECK ("userId" = auth.uid());
+CREATE POLICY workspace_member_update ON "WorkspaceMember" FOR UPDATE USING ("workspaceId" IN (SELECT app_private.current_user_workspace_ids()));
+CREATE POLICY workspace_member_delete ON "WorkspaceMember" FOR DELETE USING ("workspaceId" IN (SELECT app_private.current_user_workspace_ids()));
+-- RateLimit table is harmless to keep.

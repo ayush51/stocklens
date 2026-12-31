@@ -9,6 +9,19 @@ import { clientEnv } from "@/lib/env.client";
  * app shell. This is the first of two auth checks — (app)/layout.tsx
  * re-checks server-side too. See docs/phase-0/06-routes.md §3.
  */
+/** Reachable without a session. "/" is matched exactly (see below). */
+const PUBLIC_PATHS = [
+  "/sign-in",
+  "/sign-up",
+  "/auth",
+  "/pricing",
+  "/legal",
+  "/robots.txt",
+  // These do their own auth (Bearer secret) or accept anonymous browser reports.
+  "/api/cron",
+  "/api/csp-report",
+];
+
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
 
@@ -33,18 +46,19 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const isAppRoute =
-    request.nextUrl.pathname.startsWith("/dashboard") ||
-    request.nextUrl.pathname.startsWith("/portfolios") ||
-    request.nextUrl.pathname.startsWith("/companies") ||
-    request.nextUrl.pathname.startsWith("/theses") ||
-    request.nextUrl.pathname.startsWith("/alerts") ||
-    request.nextUrl.pathname.startsWith("/settings");
+  // Everything is private unless listed here, so a newly added page is
+  // protected by default instead of needing to be remembered in a list.
+  const path = request.nextUrl.pathname;
+  const isPublic = path === "/" || PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
 
-  if (isAppRoute && !user) {
+  if (!isPublic && !user) {
+    if (path.startsWith("/api/")) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const signInUrl = request.nextUrl.clone();
     signInUrl.pathname = "/sign-in";
-    signInUrl.searchParams.set("next", request.nextUrl.pathname);
+    signInUrl.search = "";
+    signInUrl.searchParams.set("next", path);
     return NextResponse.redirect(signInUrl);
   }
 

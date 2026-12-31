@@ -1,6 +1,9 @@
 "use server";
 
+import { z } from "zod";
+
 import { requireUser } from "@/lib/auth/session";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { ensureWorkspaceForUser } from "@/lib/auth/ensure-workspace";
 import { forUser } from "@/lib/db/rls";
 import { AppError } from "@/lib/errors";
@@ -8,6 +11,14 @@ import { getAISummaryProvider } from "@/features/ai-summaries/server/get-provide
 import { parseNewsImpactContent, type NewsImpactContent } from "@/features/news/lib/news-impact-schema";
 
 const PROMPT_VERSION = "news-impact-v1";
+
+const newsInputSchema = z.object({
+  companyId: z.string().uuid(),
+  headline: z.string().trim().min(1).max(500),
+  summary: z.string().max(4000),
+  ticker: z.string().trim().min(1).max(12),
+  companyName: z.string().trim().min(1).max(200),
+});
 
 /**
  * User-triggered only — costs real money against a real API key. Not
@@ -24,6 +35,9 @@ export async function classifyNewsImpact(
   companyName: string,
 ): Promise<NewsImpactContent> {
   const authUser = await requireUser();
+  const input = newsInputSchema.safeParse({ companyId, headline, summary, ticker, companyName });
+  if (!input.success) throw new AppError("VALIDATION_ERROR", "Invalid news item.");
+  await enforceRateLimit(`ai:news:${authUser.id}`, 60, 60 * 60);
   const { workspaceId } = await ensureWorkspaceForUser(authUser);
   const prisma = forUser(authUser.id);
 

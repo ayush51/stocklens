@@ -7,19 +7,7 @@ import { SparklesIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { proposeKpiTemplate } from "@/features/company-metrics/server/actions";
 
-export function ProposeTemplateButton({
-  companyId,
-  ticker,
-  companyName,
-  sector,
-  industry,
-}: {
-  companyId: string;
-  ticker: string;
-  companyName: string;
-  sector: string | null;
-  industry: string | null;
-}) {
+export function ProposeTemplateButton({ companyId }: { companyId: string }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +16,7 @@ export function ProposeTemplateButton({
     setLoading(true);
     setError(null);
     try {
-      await proposeKpiTemplate(companyId, ticker, companyName, sector, industry);
+      await proposeKpiTemplate(companyId);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not propose a KPI template.");

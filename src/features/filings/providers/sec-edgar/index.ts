@@ -58,6 +58,10 @@ export const secEdgarFilingsProvider: FilingsProvider = {
   },
 
   async getFilingDocumentText(documentUrl) {
+    // Only ever fetch from SEC's own archive, whatever the stored URL says.
+    if (!documentUrl.startsWith("https://www.sec.gov/")) {
+      throw new AppError("VALIDATION_ERROR", "Unexpected filing document location.");
+    }
     const response = await fetchWithTimeout(
       documentUrl,
       { headers: { "User-Agent": SEC_USER_AGENT } },

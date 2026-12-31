@@ -29,7 +29,8 @@ const envSchema = z.object({
   // Supabase Auth
   NEXT_PUBLIC_SUPABASE_URL: z.string().url(),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().min(1),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
+  // Unused by the app (it reaches the database through Prisma); optional so it can be removed from the host.
+  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
 
   // Market data (quotes, historical prices, corporate actions, earnings
   // dates) — see src/shared/contracts/market-data-provider.ts. Optional:
@@ -75,6 +76,14 @@ const envSchema = z.object({
   // real refresh only ever happens through the authenticated manual
   // "Refresh now" trigger until this is set.
   CRON_SECRET: z.string().min(1).optional(),
+
+  // Comma-separated Supabase user ids allowed to run actions that write data
+  // shared by every user (see src/lib/auth/admin.ts). Unset = nobody can.
+  ADMIN_USER_IDS: z.string().optional(),
+
+  // Public origin used in email confirmation links (src/lib/auth/actions.ts).
+  // Unset falls back to the request's own origin.
+  NEXT_PUBLIC_SITE_URL: z.string().url().optional(),
 
   // SEC requires every EDGAR request to identify a real contact (see
   // https://www.sec.gov/os/webmaster-faq#developers) — SEC actively blocks

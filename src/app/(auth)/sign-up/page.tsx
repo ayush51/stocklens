@@ -51,7 +51,7 @@ export default function SignUpPage() {
               name="password"
               type="password"
               autoComplete="new-password"
-              minLength={8}
+              minLength={12}
               required
             />
           </div>

@@ -32,7 +32,7 @@ export async function sendChatMessage(input: unknown): Promise<{ reply: string }
     const limited = await recordChatMessageOrLimit(user.id);
     if (limited) {
       return {
-        error: `Daily limit of ${DAILY_CHAT_LIMIT} assistant messages reached. It resets on a rolling 24 hours.`,
+        error: `Daily limit of ${DAILY_CHAT_LIMIT} assistant messages reached. It resets 24 hours after your first message of the day.`,
       };
     }
 
